@@ -20,6 +20,14 @@ DB_IP="$(kc -n eko get pod -l app.kubernetes.io/name=db -o jsonpath='{.items[0].
 K8S_API="$(kc get svc kubernetes -n default -o jsonpath='{.spec.clusterIP}')"
 
 echo "== Agente en sandbox ($POD)"
+# kindnet applies the egress policy to a freshly started pod after a short delay
+# (measured in scripts/netpol-test.sh; on a slow CI runner it is longer). The agent
+# pod is long-lived, so wait until the CNI has converged (internet blocked), at
+# most ~60s. If it never does, the table below still reports "allow" and fails.
+for i in $(seq 1 12); do
+  [[ "$(tcp 1.1.1.1 443)" == deny ]] && { echo "   políticas activas (intento $i)"; break; }
+  sleep 5
+done
 echo "-- red"
 res "$(tcp "$GW_IP" 8080)"            allow "agent -> llm-gateway:8080 (único destino permitido)"
 res "$(tcp 1.1.1.1 443)"              deny  "agent -> internet (1.1.1.1:443)"
