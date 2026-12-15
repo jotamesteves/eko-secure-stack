@@ -166,7 +166,7 @@ else
 	BASE_URL=$(K8S_URL) MODE=k8s scripts/smoke.sh
 endif
 
-KUBE_LINTER_IMAGE ?= stackrox/kube-linter:v0.6.8
+KUBE_LINTER_IMAGE ?= stackrox/kube-linter:v0.8.3
 kube-lint: ## kube-linter on the rendered manifests (same config as CI)
 	mkdir -p $(REPORTS)
 	kubectl kustomize k8s > $(REPORTS)/rendered.yaml

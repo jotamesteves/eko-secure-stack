@@ -86,5 +86,7 @@ metadata:
   namespace: eko
 spec:
   minAvailable: 1
+  # A pod that never became Ready can always be evicted, so it cannot block a node drain.
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels: { app.kubernetes.io/name: frontend }
