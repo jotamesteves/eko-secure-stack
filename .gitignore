@@ -1,0 +1,22 @@
+# Local secrets: never commit
+secrets/
+.env
+.env.*
+!.env.example
+# Generated
+reports/
+rendered.yaml
+*.tar
+*.sarif
+
+# OS
+.DS_Store
+
+# Evidencia para el mail (capturas pueden mostrar datos de cuentas): no va al repo
+entrega/
+
+# Material de trabajo para preparar la entrega (checklist, guías, prompts): no va al repo
+interno/
+# Configuración local de asistentes de IA
+.claude/
+CLAUDE.local.md

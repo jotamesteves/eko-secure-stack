@@ -1,0 +1,43 @@
+# Pod Security Admission "restricted": the API server rejects any pod that runs
+# as root, keeps capabilities, allows privilege escalation or lacks seccomp.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: eko
+  labels:
+    app.kubernetes.io/part-of: eko-secure-stack
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Caps for the whole namespace, so a runaway pod cannot starve the node.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: eko-quota
+  namespace: eko
+spec:
+  hard:
+    pods: "20"
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
+    persistentvolumeclaims: "4"
+    requests.storage: 10Gi
+    services.nodeports: "1"
+    services.loadbalancers: "0"
+---
+# Defaults for any container that forgets to declare resources.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: eko-defaults
+  namespace: eko
+spec:
+  limits:
+    - type: Container
+      default: { cpu: 250m, memory: 128Mi }
+      defaultRequest: { cpu: 50m, memory: 64Mi }
+      max: { cpu: "1", memory: 1Gi }

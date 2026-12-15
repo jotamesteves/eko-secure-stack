@@ -1,0 +1,7 @@
+# Justified exceptions only.
+#  DL3017/DL3018: the db image runs `apk upgrade` on purpose to pull every
+#  security fix; the base image itself is pinned by digest (scripts/pin.sh).
+ignored:
+  - DL3017
+  - DL3018
+failure-threshold: warning

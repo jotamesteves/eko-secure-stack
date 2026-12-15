@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: eko
+  labels: { app.kubernetes.io/name: db, app.kubernetes.io/part-of: eko-secure-stack }
+spec:
+  clusterIP: None          # headless, for the StatefulSet
+  selector: { app.kubernetes.io/name: db }
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: eko
+  labels: { app.kubernetes.io/name: db, app.kubernetes.io/part-of: eko-secure-stack }
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: db }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: db, app.kubernetes.io/part-of: eko-secure-stack, netpol.eko/role: db }
+    spec:
+      serviceAccountName: db
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: eko-db:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          envFrom:
+            - configMapRef: { name: db-config }
+          env:
+            # A file path, not a credential: the entrypoint reads the password from the
+            # mounted Secret. Kept out of the ConfigMap so it holds no PASSWORD keys.
+            - { name: POSTGRES_PASSWORD_FILE, value: /run/secrets/db_owner_password }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -q] }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -q] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 5
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: shm, mountPath: /dev/shm }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+      volumes:
+        - name: run
+          emptyDir: { medium: Memory, sizeLimit: 8Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 128Mi }
+        - name: secrets
+          secret:
+            secretName: db-credentials
+            defaultMode: 0440
+            items:
+              - { key: db_owner_password, path: db_owner_password }
+              - { key: app_db_password, path: app_db_password }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }

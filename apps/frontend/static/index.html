@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eko Notes · secure stack</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Eko Notes</h1>
+      <p class="sub">Front + API + DB en contenedores endurecidos</p>
+    </header>
+
+    <form id="note-form" autocomplete="off">
+      <label for="title">Título</label>
+      <input id="title" name="title" maxlength="120" required>
+      <label for="body">Texto</label>
+      <textarea id="body" name="body" maxlength="2000" rows="4"></textarea>
+      <button type="submit">Guardar</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section>
+      <h2>Notas</h2>
+      <ul id="notes"></ul>
+    </section>
+  </main>
+</body>
+</html>

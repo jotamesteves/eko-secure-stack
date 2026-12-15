@@ -1,0 +1,35 @@
+[
+  {
+    "name": "cluster-builtin-subjects-can-read-secrets",
+    "policyType": "postureExceptionPolicy",
+    "actions": [
+      "alertOnly"
+    ],
+    "reason": "C-0015 (live scan only): these subjects are created by kubeadm/kind for the control plane itself (system:masters, kubeadm:cluster-admins, kube-controller-manager). They are not part of this project's manifests and removing their access breaks the cluster. Scoped to C-0015 and to these three subjects only: any Role, ClusterRole or ServiceAccount of this project that can read Secrets still fails the gate.",
+    "resources": [
+      {
+        "designatorType": "Attributes",
+        "attributes": {
+          "name": "system:masters"
+        }
+      },
+      {
+        "designatorType": "Attributes",
+        "attributes": {
+          "name": "kubeadm:cluster-admins"
+        }
+      },
+      {
+        "designatorType": "Attributes",
+        "attributes": {
+          "name": "system:kube-controller-manager"
+        }
+      }
+    ],
+    "posturePolicies": [
+      {
+        "controlID": "C-0015"
+      }
+    ]
+  }
+]

@@ -1,0 +1,135 @@
+# eko-secure-stack: Front End + API + Database, hardened.
+#
+#   make secrets   # once: generates ./secrets/*.txt (gitignored)
+#   make build     # or: docker compose pull (images published to the registry)
+#   make up        # http://127.0.0.1:8080
+#
+# Network layout (nothing but the front end is reachable from the host):
+#
+#   host 127.0.0.1:8080 ──> frontend ──(backend, internal)──> api ──(data, internal)──> db
+#
+# Override REGISTRY / TAG to run the published images, e.g.
+#   REGISTRY=docker.io/<user> TAG=1.0.0 docker compose up -d
+
+name: eko-secure-stack
+
+x-hardening: &hardening
+  read_only: true                     # immutable root filesystem
+  cap_drop: [ALL]                     # no Linux capabilities
+  security_opt:
+    - no-new-privileges:true          # blocks setuid escalation
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  frontend:
+    <<: *hardening
+    image: ${REGISTRY:-localhost:5000}/eko-frontend:${TAG:-1.0.0}
+    build:
+      context: ./apps/frontend
+      args: { VERSION: "${TAG:-1.0.0}" }
+    user: "65532:65532"
+    ports:
+      - "127.0.0.1:8080:8080"         # bound to loopback only
+    environment:
+      API_URL: http://api:8080
+      API_TOKEN_FILE: /run/secrets/api_token
+    secrets: [api_token]
+    networks: [edge, backend]
+    depends_on:
+      api: { condition: service_healthy }
+    mem_limit: 128m
+    cpus: 0.50
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "/app/frontend", "-healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  api:
+    <<: *hardening
+    image: ${REGISTRY:-localhost:5000}/eko-api:${TAG:-1.0.0}
+    build:
+      context: ./apps/api
+      args: { VERSION: "${TAG:-1.0.0}" }
+    user: "65532:65532"
+    # No "ports": the API is only reachable from the frontend.
+    environment:
+      API_TOKEN_FILE: /run/secrets/api_token
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: eko
+      DB_USER: app_rw
+      DB_PASSWORD_FILE: /run/secrets/app_db_password
+      # Traffic stays on an internal-only network. For real environments use
+      # verify-full with certificates (see SECURITY.md, residual risks).
+      DB_SSLMODE: disable
+    secrets: [api_token, app_db_password]
+    networks: [backend, data]
+    depends_on:
+      db: { condition: service_healthy }
+    mem_limit: 128m
+    cpus: 0.50
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "/app/api", "-healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  db:
+    <<: *hardening
+    image: ${REGISTRY:-localhost:5000}/eko-db:${TAG:-1.0.0}
+    build:
+      context: ./apps/db
+      args: { VERSION: "${TAG:-1.0.0}" }
+    user: "70:70"
+    environment:
+      POSTGRES_DB: eko
+      POSTGRES_USER: eko_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=trust"
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      APP_DB_USER: app_rw
+      APP_DB_PASSWORD_FILE: /run/secrets/app_db_password
+    secrets: [db_owner_password, app_db_password]
+    networks: [data]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    tmpfs:                              # the only writable paths besides the data volume
+      - /var/run/postgresql:uid=70,gid=70,mode=0775,size=8m
+      - /tmp:uid=70,gid=70,mode=1777,size=64m
+    shm_size: 128m
+    stop_grace_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-q"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+networks:
+  edge: {}
+  backend:
+    internal: true                    # no route to the internet
+  data:
+    internal: true
+
+volumes:
+  db_data: {}
+
+secrets:
+  api_token:
+    file: ./secrets/api_token.txt
+  db_owner_password:
+    file: ./secrets/db_owner_password.txt
+  app_db_password:
+    file: ./secrets/app_db_password.txt

@@ -1,0 +1,186 @@
+# Release (deliverables 1 and 6): on a version tag (git tag v1.0.0 && git push --tags)
+#   1. builds each image and runs the Trivy gate BEFORE anything is pushed,
+#   2. pushes multi-arch (amd64 + arm64) to Docker Hub,
+#   3. generates the SBOM (CycloneDX) of the pushed digest,
+#   4. signs the digest keylessly with cosign (GitHub OIDC, no keys to manage)
+#      and attaches the SBOM as a signed attestation,
+#   5. verifies its own signature, so the log proves `cosign verify` works,
+#   6. publishes a GitHub Release with the SBOMs and the verify commands.
+# Needs repo secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (Docker Hub access
+# token with Read & Write scope, never the account password).
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release              # optional: add required reviewers in repo settings
+    permissions:
+      contents: read
+      id-token: write                 # OIDC token for keyless cosign
+    strategy:
+      fail-fast: true
+      matrix:
+        app: [frontend, api, db]
+    env:
+      IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/eko-${{ matrix.app }}
+      CERT_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+      CERT_ISSUER: https://token.actions.githubusercontent.com
+    outputs:
+      digest-frontend: ${{ steps.out.outputs.digest-frontend }}
+      digest-api: ${{ steps.out.outputs.digest-api }}
+      digest-db: ${{ steps.out.outputs.digest-db }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - name: Version from tag
+        id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # 1) Gate: nothing leaves the runner with HIGH/CRITICAL vulnerabilities.
+      - name: Build (local, for the gate)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/${{ matrix.app }}
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: ${{ env.IMAGE }}:gate
+          load: true
+      - name: Gate - no HIGH/CRITICAL vulnerabilities, no secrets
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}:gate
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      # 2) Push multi-arch with BuildKit SBOM + SLSA provenance.
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/${{ matrix.app }}
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.v.outputs.version }}
+          tags: ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
+          push: true
+          sbom: true
+          provenance: mode=max
+
+      # 3) SBOM of exactly what was pushed (by digest).
+      - name: SBOM (CycloneDX) of the pushed digest
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+          format: cyclonedx
+          output: eko-${{ matrix.app }}.sbom.cdx.json
+      - name: Trivy report of the pushed digest (JSON)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+          scanners: vuln,secret
+          format: json
+          output: eko-${{ matrix.app }}.trivy.json
+
+      # 4) Sign the digest (tags are mutable) and attest the SBOM.
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - name: Sign image
+        run: cosign sign --yes "${IMAGE}@${{ steps.push.outputs.digest }}"
+      - name: Attest SBOM
+        run: |
+          cosign attest --yes --type cyclonedx \
+            --predicate "eko-${{ matrix.app }}.sbom.cdx.json" \
+            "${IMAGE}@${{ steps.push.outputs.digest }}"
+
+      # 5) Verify, exactly as a reviewer would.
+      - name: Verify signature and SBOM attestation
+        run: |
+          cosign verify "${IMAGE}:${{ steps.v.outputs.version }}" \
+            --certificate-identity "$CERT_IDENTITY" --certificate-oidc-issuer "$CERT_ISSUER" > /dev/null
+          cosign verify-attestation --type cyclonedx "${IMAGE}@${{ steps.push.outputs.digest }}" \
+            --certificate-identity "$CERT_IDENTITY" --certificate-oidc-issuer "$CERT_ISSUER" > /dev/null
+          echo "signature and SBOM attestation verified"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.app }}
+          path: |
+            eko-${{ matrix.app }}.sbom.cdx.json
+            eko-${{ matrix.app }}.trivy.json
+          retention-days: 90
+      - id: out
+        run: echo "digest-${{ matrix.app }}=${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
+      - name: Summary
+        run: |
+          {
+            echo "### eko-${{ matrix.app }}"
+            echo "- tag: \`${IMAGE}:${{ steps.v.outputs.version }}\`"
+            echo "- digest: \`${IMAGE}@${{ steps.push.outputs.digest }}\`"
+            echo '```'
+            echo "cosign verify ${IMAGE}:${{ steps.v.outputs.version }} \\"
+            echo "  --certificate-identity ${CERT_IDENTITY} \\"
+            echo "  --certificate-oidc-issuer ${CERT_ISSUER}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    name: GitHub Release (SBOMs + verify commands)
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write                 # only this job can create the release
+    env:
+      HUB: docker.io/${{ secrets.DOCKERHUB_USERNAME }}
+      CERT_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with: { pattern: release-*, merge-multiple: true }
+      - name: Release notes
+        env:
+          D_FRONT: ${{ needs.publish.outputs.digest-frontend }}
+          D_API: ${{ needs.publish.outputs.digest-api }}
+          D_DB: ${{ needs.publish.outputs.digest-db }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          {
+            echo "## Imágenes"
+            echo "| Imagen | Tag | Digest |"
+            echo "|---|---|---|"
+            echo "| eko-frontend | \`$HUB/eko-frontend:$v\` | \`$D_FRONT\` |"
+            echo "| eko-api | \`$HUB/eko-api:$v\` | \`$D_API\` |"
+            echo "| eko-db | \`$HUB/eko-db:$v\` | \`$D_DB\` |"
+            echo
+            echo "## Verificar firma y SBOM"
+            echo '```bash'
+            for a in frontend api db; do
+              echo "cosign verify $HUB/eko-$a:$v --certificate-identity $CERT_IDENTITY --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            done
+            echo "cosign verify-attestation --type cyclonedx $HUB/eko-api:$v --certificate-identity $CERT_IDENTITY --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            echo
+            echo "SBOM (CycloneDX) y reporte Trivy (JSON) de cada imagen adjuntos abajo."
+          } > notes.md
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            eko-*.sbom.cdx.json eko-*.trivy.json

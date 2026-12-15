@@ -1,0 +1,88 @@
+# Default deny, then open exactly the hops the app needs (+ DNS):
+#
+#   anyone ──► frontend:8080 ──► api:8080 ──► db:5432
+#
+# NetworkPolicies are stateful: replies flow back on the same connection, but
+# the reverse direction can never START a connection (db -> api, api -> frontend).
+# Policies select pods by `netpol.eko/role` so scripts/netpol-test.sh can run
+# probe pods with the same role without touching the real workloads.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: eko
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: eko
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: netpol.eko/role, operator: In, values: [frontend, api] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# frontend: public entry point; may only open connections to the api.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend
+  namespace: eko
+spec:
+  podSelector:
+    matchLabels: { netpol.eko/role: frontend }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { netpol.eko/role: api } }
+      ports: [{ protocol: TCP, port: 8080 }]
+---
+# api: accepts only the frontend; may only open connections to the db.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api
+  namespace: eko
+spec:
+  podSelector:
+    matchLabels: { netpol.eko/role: api }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { netpol.eko/role: frontend } }
+      ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { netpol.eko/role: db } }
+      ports: [{ protocol: TCP, port: 5432 }]
+---
+# db: accepts only the api; opens no connections at all (no DNS, no internet).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db
+  namespace: eko
+spec:
+  podSelector:
+    matchLabels: { netpol.eko/role: db }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { netpol.eko/role: api } }
+      ports: [{ protocol: TCP, port: 5432 }]
+  egress: []

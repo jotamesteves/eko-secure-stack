@@ -1,0 +1,8 @@
+# Only what the build needs. Everything else stays out of the context.
+*
+!go.mod
+!go.sum
+!*.go
+!static/
+!static/**
+*_test.go

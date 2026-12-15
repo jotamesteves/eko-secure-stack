@@ -1,0 +1,167 @@
+# BONUS: AI agent in a sandbox, isolated from the rest of the cluster.
+#
+#   agent ──► llm-gateway:8080          (its only allowed destination, + DNS)
+#   agent ──X internet, eko api/db, kube-apiserver, cloud metadata
+#
+# The "agent" is a stand-in (busybox) so the isolation can be tested without a
+# real model; swap the image for the real agent and the controls stay the same.
+# The llm-gateway is where a real setup would hold the model API key and the
+# allow-list of tools: the agent itself never holds credentials.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: { name: agent-quota, namespace: agent-sandbox }
+spec:
+  hard: { pods: "4", limits.cpu: "1", limits.memory: 512Mi, services.nodeports: "0", services.loadbalancers: "0" }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: agent, namespace: agent-sandbox }
+automountServiceAccountToken: false      # no Kubernetes API credentials inside the agent
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: llm-gateway, namespace: agent-sandbox }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: agent, namespace: agent-sandbox, labels: { app.kubernetes.io/name: agent } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: agent } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: agent, sandbox.eko/role: agent } }
+    spec:
+      serviceAccountName: agent
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: agent
+          image: busybox:1.37
+          imagePullPolicy: IfNotPresent
+          command: [sh, -c, "while true; do sleep 3600; done"]
+          livenessProbe:
+            exec: { command: ["true"] }
+            periodSeconds: 30
+          readinessProbe:
+            exec: { command: ["true"] }
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          volumeMounts:
+            - { name: scratch, mountPath: /tmp }     # the only writable path, size-capped
+      volumes:
+        - name: scratch
+          emptyDir: { sizeLimit: 16Mi }
+      # Note: no hostPath volumes at all, so /var/run/docker.sock cannot be mounted.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: llm-gateway, namespace: agent-sandbox, labels: { app.kubernetes.io/name: llm-gateway } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app.kubernetes.io/name: llm-gateway } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: llm-gateway, sandbox.eko/role: llm-gateway } }
+    spec:
+      serviceAccountName: llm-gateway
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gateway
+          image: busybox:1.37
+          imagePullPolicy: IfNotPresent
+          command: [httpd, -f, -p, "8080", -h, /www]   # stand-in for a model proxy
+          ports: [{ name: http, containerPort: 8080 }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 20
+          volumeMounts:
+            - { name: www, mountPath: /www }
+      volumes:
+        - name: www
+          emptyDir: { sizeLimit: 1Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: llm-gateway, namespace: agent-sandbox }
+spec:
+  selector: { app.kubernetes.io/name: llm-gateway }
+  ports: [{ name: http, port: 8080, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny-all, namespace: agent-sandbox }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: agent-egress, namespace: agent-sandbox }
+spec:
+  podSelector: { matchLabels: { sandbox.eko/role: agent } }
+  policyTypes: [Ingress, Egress]
+  ingress: []                                         # nobody talks to the agent
+  egress:
+    - to:
+        - podSelector: { matchLabels: { sandbox.eko/role: llm-gateway } }
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: llm-gateway, namespace: agent-sandbox }
+spec:
+  podSelector: { matchLabels: { sandbox.eko/role: llm-gateway } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { sandbox.eko/role: agent } }
+      ports: [{ protocol: TCP, port: 8080 }]
+  # In a real setup: egress only to the model provider (by FQDN with an egress
+  # gateway or a CNI that supports FQDN policies). Here: no egress at all.
+  egress: []

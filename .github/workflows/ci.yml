@@ -1,0 +1,344 @@
+# CI: every push and PR goes through the same gates as `make all`.
+# Actions are pinned to commit SHAs by scripts/pin.sh; Dependabot keeps them current.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      gate_demo:
+        description: "Also build apps/gate-demo (known-vulnerable base) to prove the Trivy gate fails the run"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read            # least privilege by default; jobs opt in to more
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: ci-${{ github.sha }}
+  REGISTRY: localhost:5000
+
+jobs:
+  go:
+    name: go (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [api, frontend]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.27"
+          cache-dependency-path: apps/${{ matrix.app }}/go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: go vet
+        run: go vet ./...
+      - name: unit tests (race)
+        run: go test -race -count=1 ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+      - name: gosec (SAST)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -exclude-generated ./...
+      - name: govulncheck (reachable known vulns)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  dockerfiles:
+    name: hadolint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        app: [frontend, api, db]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
+        with:
+          dockerfile: apps/${{ matrix.app }}/Dockerfile
+          config: .hadolint.yaml
+          failure-threshold: warning
+
+  iac-and-secrets:
+    name: misconfig + secrets + manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write          # upload SARIF to code scanning
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Trivy misconfig (Dockerfiles, compose, k8s) -> SARIF
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: "0"
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always()
+        with: { sarif_file: trivy-config.sarif, category: trivy-config }
+      - name: Trivy misconfig gate (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Secret scan (gitleaks, full history)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate k8s manifests against the schema (kubeconform)
+        run: |
+          kubectl kustomize k8s > rendered.yaml
+          { echo '---'; cat k8s-bonus-agent/agent-sandbox.yaml; } >> rendered.yaml
+          docker run --rm -v "$PWD:/w:ro" ghcr.io/yannh/kubeconform:v0.6.7 \
+            -strict -summary /w/rendered.yaml
+      - name: Kubescape (NSA + MITRE) on the manifests -> SARIF
+        uses: kubescape/github-action@a8101fb2fda509fb5ccfa241652e8472b3c14282 # main
+        continue-on-error: true
+        with:
+          files: rendered.yaml
+          frameworks: nsa,mitre
+          exceptions: .kubescape/exceptions.json
+          format: sarif
+          outputFile: kubescape.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always() && hashFiles('kubescape.sarif') != ''
+        with: { sarif_file: kubescape.sarif, category: kubescape }
+      - name: Kubescape gate (no HIGH/CRITICAL failed controls)
+        uses: kubescape/github-action@a8101fb2fda509fb5ccfa241652e8472b3c14282 # main
+        with:
+          files: rendered.yaml
+          frameworks: nsa,mitre
+          exceptions: .kubescape/exceptions.json
+          severityThreshold: high
+      - name: kube-linter (k8s best practices)
+        uses: stackrox/kube-linter-action@87802a2f4e01abebb3ee3c67a3002fea71f6eae5 # v1
+        with:
+          directory: rendered.yaml
+          config: .kube-linter.yaml
+      - name: docker compose config is valid
+        run: |
+          mkdir -p secrets && for f in api_token db_owner_password app_db_password; do echo dummy > secrets/$f.txt; done
+          docker compose config --quiet
+
+  images:
+    name: build + scan (${{ matrix.app }})
+    needs: [go, dockerfiles]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [frontend, api, db]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - name: Verify distroless base image signature
+        if: matrix.app != 'db'
+        run: |
+          img="$(grep -oE 'gcr.io/distroless/[^ ]+' apps/${{ matrix.app }}/Dockerfile | head -1)"
+          cosign verify "$img" --certificate-oidc-issuer https://accounts.google.com \
+            --certificate-identity keyless@distroless.iam.gserviceaccount.com > /dev/null
+          echo "signature OK: $img"
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/${{ matrix.app }}
+          build-args: VERSION=${{ env.TAG }}
+          tags: ${{ env.REGISTRY }}/eko-${{ matrix.app }}:${{ env.TAG }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+      - name: Trivy image scan -> SARIF (all severities, for the Security tab)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/eko-${{ matrix.app }}:${{ env.TAG }}
+          scanners: vuln,secret
+          format: sarif
+          output: trivy-${{ matrix.app }}.sarif
+          exit-code: "0"
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: always()
+        with: { sarif_file: "trivy-${{ matrix.app }}.sarif", category: "trivy-image-${{ matrix.app }}" }
+      - name: Trivy image scan -> JSON (reproducible report)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/eko-${{ matrix.app }}:${{ env.TAG }}
+          scanners: vuln,secret
+          format: json
+          output: trivy-${{ matrix.app }}.json
+          exit-code: "0"
+      - name: Upload scan reports as run artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scan-report-${{ matrix.app }}
+          path: |
+            trivy-${{ matrix.app }}.sarif
+            trivy-${{ matrix.app }}.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Gate - no HIGH/CRITICAL vulnerabilities, no secrets
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/eko-${{ matrix.app }}:${{ env.TAG }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
+      - name: SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/eko-${{ matrix.app }}:${{ env.TAG }}
+          format: cyclonedx
+          output: eko-${{ matrix.app }}.sbom.cdx.json
+      - name: Assert runtime user is not root
+        run: |
+          u="$(docker image inspect -f '{{.Config.User}}' "$REGISTRY/eko-${{ matrix.app }}:$TAG")"
+          echo "user=$u"; [[ -n "$u" && "$u" != 0* && "$u" != root* ]]
+      - name: Save image for the e2e jobs
+        run: docker save "$REGISTRY/eko-${{ matrix.app }}:$TAG" -o eko-${{ matrix.app }}.tar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-${{ matrix.app }}
+          path: eko-${{ matrix.app }}.tar
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-${{ matrix.app }}
+          path: eko-${{ matrix.app }}.sbom.cdx.json
+          retention-days: 90
+
+  gate-demo:
+    # Proof that the security gate works: only on manual runs with gate_demo=true.
+    # Builds an image on an end-of-life base with known CRITICAL/HIGH CVEs and runs
+    # the SAME Trivy gate as the real images. This job is expected to FAIL.
+    name: gate demo (expected to fail)
+    if: github.event_name == 'workflow_dispatch' && inputs.gate_demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - name: Build the known-vulnerable image (never pushed)
+        run: docker build -t gate-demo:${{ github.sha }} apps/gate-demo
+      - name: Trivy image scan -> JSON
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: gate-demo:${{ github.sha }}
+          scanners: vuln
+          format: json
+          output: trivy-gate-demo.json
+          exit-code: "0"
+      - name: Upload scan report as run artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: scan-report-gate-demo, path: trivy-gate-demo.json, retention-days: 90 }
+      - name: Gate - no HIGH/CRITICAL vulnerabilities (this step fails on purpose)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: gate-demo:${{ github.sha }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
+
+  e2e-compose:
+    name: e2e docker compose
+    needs: [images, iac-and-secrets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with: { pattern: image-*, merge-multiple: true }
+      - run: for f in eko-*.tar; do docker load -i "$f"; done
+      - run: scripts/gen-secrets.sh
+      - name: Up (waits for healthchecks)
+        run: docker compose up -d --wait --no-build
+      - name: Smoke + security checks
+        run: MODE=compose scripts/smoke.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v
+
+  e2e-kind:
+    name: e2e kind
+    needs: [images, iac-and-secrets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2
+        with: { egress-policy: audit }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with: { pattern: image-*, merge-multiple: true }
+      - run: for f in eko-*.tar; do docker load -i "$f"; done
+      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          # Recent kind on purpose: older kindnet accepted NetworkPolicies without
+          # enforcing them, and the network tests below must see real enforcement.
+          version: v0.33.0
+          cluster_name: eko
+          config: kind/kind-config.yaml
+      - name: Deploy
+        run: |
+          make kind-load TAG="$TAG"
+          (cd k8s && for a in frontend api db; do kustomize edit set image "eko-$a=$REGISTRY/eko-$a:$TAG"; done)
+          make k8s-apply
+      - name: Pod Security "restricted" is enforced (a root pod must be rejected)
+        run: |
+          ! kubectl -n eko run evil --image=busybox --restart=Never --overrides='{"spec":{"securityContext":{"runAsUser":0}}}' -- sleep 1
+      - name: Smoke + security checks
+        run: make k8s-smoke
+      - name: Network segmentation matrix (front->api->db only, reverse and internet blocked)
+        run: make netpol-test
+      - name: BONUS - AI agent sandbox, unauthorized egress blocked
+        run: make agent-apply agent-test
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n agent-sandbox get all,netpol -o wide || true
+          kubectl -n eko get all,netpol,pvc -o wide
+          kubectl -n eko describe pods
+          kubectl -n eko logs -l app.kubernetes.io/part-of=eko-secure-stack --all-containers --tail=100
