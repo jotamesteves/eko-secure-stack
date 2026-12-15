@@ -17,7 +17,8 @@ permissions:
   contents: read            # least privilege by default; jobs opt in to more
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Per event: the manual gate_demo run must not cancel the push run (and vice versa).
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
