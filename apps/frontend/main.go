@@ -245,6 +245,13 @@ func (l *limiter) allow(key string) bool {
 
 type ctxKey struct{}
 
+// logSafe strips CR/LF from request-derived values before logging. The JSON
+// handler already escapes them; this keeps logs single-line even if the handler
+// ever changes (CWE-117, log injection).
+func logSafe(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
+}
+
 func reqID(r *http.Request) string {
 	v, _ := r.Context().Value(ctxKey{}).(string)
 	return v
@@ -298,7 +305,7 @@ func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
 		if r.URL.Path == "/healthz" {
 			return
 		}
-		logger.Info("request", "requestId", reqID(r), "method", r.Method, "path", r.URL.Path,
+		logger.Info("request", "requestId", reqID(r), "method", r.Method, "path", logSafe(r.URL.Path),
 			"status", rec.status, "durationMs", time.Since(start).Milliseconds(), "remote", clientIP(r))
 	})
 }

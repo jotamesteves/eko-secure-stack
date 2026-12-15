@@ -88,3 +88,9 @@ func TestRateLimit(t *testing.T) {
 		t.Fatalf("want 429 after %d posts, got %d", postsPerMin, last)
 	}
 }
+
+func TestLogSafeStripsLineBreaks(t *testing.T) {
+	if got := logSafe("/a\r\n{\"forged\":true}\n"); got != "/a{\"forged\":true}" {
+		t.Fatalf("logSafe left line breaks: %q", got)
+	}
+}

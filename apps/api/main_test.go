@@ -140,3 +140,9 @@ func TestSecurityHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestLogSafeStripsLineBreaks(t *testing.T) {
+	if got := logSafe("/a\r\n{\"forged\":true}\n"); got != "/a{\"forged\":true}" {
+		t.Fatalf("logSafe left line breaks: %q", got)
+	}
+}

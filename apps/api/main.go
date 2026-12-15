@@ -345,6 +345,13 @@ func intParam(r *http.Request, name string, def, lo, hi int) (int, error) {
 
 type ctxKey struct{}
 
+// logSafe strips CR/LF from request-derived values before logging. The JSON
+// handler already escapes them; this keeps logs single-line even if the handler
+// ever changes (CWE-117, log injection).
+func logSafe(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
+}
+
 func reqID(r *http.Request) string {
 	if v, ok := r.Context().Value(ctxKey{}).(string); ok {
 		return v
@@ -389,13 +396,13 @@ func (s *server) requireToken(next http.Handler) http.Handler {
 		const prefix = "Bearer "
 		auth := r.Header.Get("Authorization")
 		if !strings.HasPrefix(auth, prefix) {
-			s.log.Warn("auth failed", "requestId", reqID(r), "reason", "missing bearer token", "remote", remoteIP(r), "path", r.URL.Path)
+			s.log.Warn("auth failed", "requestId", reqID(r), "reason", "missing bearer token", "remote", remoteIP(r), "path", logSafe(r.URL.Path))
 			s.writeError(w, r, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		got := sha256.Sum256([]byte(strings.TrimPrefix(auth, prefix)))
 		if subtle.ConstantTimeCompare(got[:], s.tokenHash[:]) != 1 {
-			s.log.Warn("auth failed", "requestId", reqID(r), "reason", "invalid token", "remote", remoteIP(r), "path", r.URL.Path)
+			s.log.Warn("auth failed", "requestId", reqID(r), "reason", "invalid token", "remote", remoteIP(r), "path", logSafe(r.URL.Path))
 			s.writeError(w, r, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -437,7 +444,7 @@ func (s *server) accessLog(next http.Handler) http.Handler {
 		s.log.Info("request",
 			"requestId", reqID(r),
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", logSafe(r.URL.Path),
 			"status", rec.status,
 			"durationMs", time.Since(start).Milliseconds(),
 			"remote", remoteIP(r),

@@ -16,7 +16,6 @@ metadata:
   namespace: eko
 data:
   DB_HOST: db.eko.svc.cluster.local
-  DB_PORT: "5432"
   DB_NAME: eko
   DB_USER: app_rw
   DB_SSLMODE: disable    # traffic restricted by NetworkPolicy; see SECURITY.md
