@@ -8,6 +8,12 @@ updates:
   - package-ecosystem: docker
     directories: ["/apps/api", "/apps/frontend", "/apps/db"]
     schedule: { interval: weekly }
+    ignore:
+      # A Postgres major is a data migration, not a dependency bump: since 18 the
+      # official image moved PGDATA/VOLUME, which breaks the read-only compose setup.
+      # Minor/patch updates of 17 keep coming; majors are planned by hand.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
