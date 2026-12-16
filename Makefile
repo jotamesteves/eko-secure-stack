@@ -199,12 +199,12 @@ kubescape-live: ## Kubescape against the running kind cluster (namespace eko) + 
 
 kind-test: k8s-smoke netpol-test kubescape-live ## All kind checks: smoke + network matrix + kubescape
 
-agent-apply: ## BONUS: deploy the AI agent sandbox (namespace agent-sandbox)
+agent-apply: ## Deploy the AI agent sandbox (namespace agent-sandbox)
 	$(KUBECTL) apply -f k8s-bonus-agent/agent-sandbox.yaml
 	$(KUBECTL) -n agent-sandbox rollout status deployment/llm-gateway --timeout=120s
 	$(KUBECTL) -n agent-sandbox rollout status deployment/agent --timeout=120s
 
-agent-test: ## BONUS: evidence that the agent's unauthorized egress is blocked
+agent-test: ## Evidence that the agent's unauthorized egress is blocked
 	scripts/agent-sandbox-test.sh
 
 kind-down: ## kind: delete the cluster. docker-desktop: delete only our namespaces (the cluster stays)

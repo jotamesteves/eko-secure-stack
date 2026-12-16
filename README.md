@@ -1,7 +1,5 @@
 # eko-secure-stack
 
-Entrega del examen práctico **Docker & k8s Security · Ekoparty Hackademy**.
-
 Una app de notas en tres capas (Front End, API, Base de datos), empaquetada en imágenes endurecidas y desplegable con **Docker Compose** y con **Kubernetes**. Todo corre en local. Los controles de seguridad y su mapeo a OWASP están en [SECURITY.md](SECURITY.md).
 
 | Capa | Imagen | Base | Usuario | Shell |
@@ -19,18 +17,18 @@ Una app de notas en tres capas (Front End, API, Base de datos), empaquetada en i
 
 Solo el front está publicado, y solo en `127.0.0.1`. La API y la base no tienen puertos hacia el host. El navegador nunca ve el token de la API: lo agrega el front del lado del servidor.
 
-## Entregables
+## Qué incluye
 
-| # | Consigna | Dónde |
+| Área | Qué incluye | Dónde |
 |---|---|---|
-| 1 | 3 imágenes seguras con tag y digest | Docker Hub: `eko-frontend`, `eko-api`, `eko-db`. Las publica `release.yml`; tags y digests quedan en el GitHub Release |
-| 2 | Escaneo sin críticas/altas, PDF + SARIF/JSON | Artefactos `scan-report-*` de cada run de `ci`, y `make report` en local (HTML para imprimir a PDF) |
-| 3 | Compose non-root y sin secretos en texto plano | [`docker-compose.yml`](docker-compose.yml) + este README |
-| 4 | k8s con PSS restricted + NetworkPolicy | [`k8s/`](k8s) + sección [Kubernetes](#kubernetes-kind) |
-| 5 | Pipeline: gitleaks, hadolint, kube-linter, gate de Trivy, reporte como artefacto, run fallido a propósito | [`ci.yml`](.github/workflows/ci.yml), explicado en [docs/PIPELINE.md](docs/PIPELINE.md). El run que falla: *Run workflow* con `gate_demo` |
-| 6 | SBOM + firma cosign | [`release.yml`](.github/workflows/release.yml): SBOM CycloneDX, firma keyless y attestation. Comando en el Release y en `make verify-sign` |
-| 7 | Bitácora de uso de IA | [docs/BITACORA-IA.md](docs/BITACORA-IA.md) |
-| Bonus | Agente de IA en sandbox | [`k8s-bonus-agent/`](k8s-bonus-agent) + `make agent-apply agent-test` (evidencia en el run de CI) |
+| Imágenes | 3 imágenes endurecidas, publicadas con tag y digest | Docker Hub: `eko-frontend`, `eko-api`, `eko-db`. Las publica `release.yml`; tags y digests quedan en el GitHub Release |
+| Escaneo | Sin vulnerabilidades HIGH ni CRITICAL; reportes HTML/PDF, SARIF y JSON | Artefactos `scan-report-*` de cada run de `ci`, y `make report` en local (HTML para imprimir a PDF) |
+| Docker Compose | Usuarios no root y secretos como archivos, nunca en texto plano | [`docker-compose.yml`](docker-compose.yml) + este README |
+| Kubernetes | Pod Security Standards `restricted` y NetworkPolicy | [`k8s/`](k8s) + sección [Kubernetes](#kubernetes-kind) |
+| Pipeline DevSecOps | gitleaks, hadolint, kube-linter, gate de Trivy, reportes como artefacto y un run que falla a propósito | [`ci.yml`](.github/workflows/ci.yml), explicado en [docs/PIPELINE.md](docs/PIPELINE.md). El run que falla: *Run workflow* con `gate_demo` |
+| Supply chain | SBOM y firma con cosign | [`release.yml`](.github/workflows/release.yml): SBOM CycloneDX, firma keyless y attestation. Comando en el Release y en `make verify-sign` |
+| Uso de IA | Bitácora de decisiones | [docs/BITACORA-IA.md](docs/BITACORA-IA.md) |
+| Agente de IA | Agente aislado en un sandbox | [`k8s-bonus-agent/`](k8s-bonus-agent) + `make agent-apply agent-test` (evidencia en el run de CI) |
 
 ## Requisitos
 
@@ -127,7 +125,7 @@ make build kind-load
 make k8s-apply    # crea Secrets desde ./secrets, aplica k8s/ y espera el rollout
 open http://127.0.0.1:8081
 make kind-test    # smoke + matriz de red + kubescape sobre el cluster
-make agent-apply agent-test   # bonus: agente de IA en sandbox
+make agent-apply agent-test   # agente de IA en sandbox
 make kind-down
 ```
 
@@ -193,7 +191,7 @@ make scan-config   # Trivy misconfig sobre Dockerfiles y manifiestos
 make scan-secrets  # busca secretos en el repo
 ```
 
-Para la entrega: abrí `reports/eko-frontend.html`, `eko-api.html` y `eko-db.html` en el navegador e imprimilos como PDF, o adjuntá `REPORTE.md`.
+Para un informe en PDF, abrí `reports/eko-frontend.html`, `eko-api.html` y `eko-db.html` en el navegador e imprimilos como PDF, o adjuntá `REPORTE.md`.
 
 ## Publicar las imágenes
 
@@ -204,15 +202,15 @@ docker login -u <usuario>          # pega el token cuando pida password
 make publish DOCKERHUB_USER=<usuario>
 ```
 
-El comando imprime cada imagen con su digest. Esas URLs van en el mail de entrega. Verificá que los repositorios estén en **Public** en Docker Hub.
+El comando imprime cada imagen con su digest. Verificá que los repositorios estén en **Public** en Docker Hub.
 
-Alternativa automatizada: `git tag v1.0.0 && git push --tags` dispara `release.yml`, que escanea, publica multi-arch (amd64 + arm64), adjunta SBOM y provenance SLSA y firma con cosign. Necesita los secrets `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN` en el repo.
+Alternativa automatizada: `git tag v1.0.1 && git push --tags` dispara `release.yml`, que escanea, publica multi-arch (amd64 + arm64), adjunta SBOM y provenance SLSA y firma con cosign. Necesita los secrets `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN` en el repo.
 
 ## CI (GitHub Actions)
 
 | Workflow | Qué controla |
 |---|---|
-| `ci.yml` | gofmt, go vet, tests con `-race`, staticcheck, **gosec** (SAST), **govulncheck**, **hadolint**, **gitleaks** en todo el historial, **kube-linter**, **kubescape**, **kubeconform**, **Trivy** config, build de imágenes con verificación de firma de distroless, **Trivy image** con gate HIGH/CRITICAL y reportes SARIF/JSON como artefacto, SBOM CycloneDX, e2e con Compose y en kind (PSA, matriz de red, bonus del agente). Con `gate_demo` corre además una imagen vulnerable a propósito para mostrar el gate fallando. Explicado en [docs/PIPELINE.md](docs/PIPELINE.md) |
+| `ci.yml` | gofmt, go vet, tests con `-race`, staticcheck, **gosec** (SAST), **govulncheck**, **hadolint**, **gitleaks** en todo el historial, **kube-linter**, **kubescape**, **kubeconform**, **Trivy** config, build de imágenes con verificación de firma de distroless, **Trivy image** con gate HIGH/CRITICAL y reportes SARIF/JSON como artefacto, SBOM CycloneDX, e2e con Compose y en kind (PSA, matriz de red, sandbox del agente). Con `gate_demo` corre además una imagen vulnerable a propósito para mostrar el gate fallando. Explicado en [docs/PIPELINE.md](docs/PIPELINE.md) |
 | `codeql.yml` | CodeQL `security-extended` para Go, JavaScript y los propios workflows |
 | `release.yml` | Gate de Trivy, push multi-arch, SBOM + provenance, firma keyless con cosign, SBOM firmado como attestation, verificación en el mismo run y GitHub Release con digests y comandos `cosign verify` |
 | `dependabot.yml` | Actualizaciones semanales de módulos Go, imágenes base y Actions |

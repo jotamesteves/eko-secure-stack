@@ -1,4 +1,4 @@
-# Release (deliverables 1 and 6): on a version tag (git tag v1.0.0 && git push --tags)
+# Release: on a version tag (git tag v1.0.1 && git push --tags)
 #   1. builds each image and runs the Trivy gate BEFORE anything is pushed,
 #   2. pushes multi-arch (amd64 + arm64) to Docker Hub,
 #   3. generates the SBOM (CycloneDX) of the pushed digest,

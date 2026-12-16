@@ -336,7 +336,7 @@ jobs:
         run: make k8s-smoke
       - name: Network segmentation matrix (front->api->db only, reverse and internet blocked)
         run: make netpol-test
-      - name: BONUS - AI agent sandbox, unauthorized egress blocked
+      - name: AI agent sandbox, unauthorized egress blocked
         run: make agent-apply agent-test
       - name: Diagnostics on failure
         if: failure()

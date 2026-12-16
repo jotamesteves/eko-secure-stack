@@ -1,6 +1,6 @@
-# Pipeline DevSecOps explicado (entregable 5)
+# Pipeline DevSecOps explicado
 
-La consigna pide poder justificar el workflow línea por línea. Esta guía recorre cada bloque de `.github/workflows/ci.yml` y `release.yml`: qué hace y por qué está ahí.
+Esta guía justifica el workflow línea por línea: recorre cada bloque de `.github/workflows/ci.yml` y `release.yml`: qué hace y por qué está ahí.
 
 ## Decisiones que aplican a todos los jobs
 
@@ -45,10 +45,10 @@ La consigna pide poder justificar el workflow línea por línea. Esta guía reco
 | `upload-sarif` | Sube el SARIF a code scanning | Hallazgos con historial y anotaciones en el PR |
 | Trivy `config` gate | Mismo escaneo, falla con HIGH/CRITICAL | El gate |
 | **gitleaks** | Detección de secretos en todo el historial de git | Un secreto borrado en un commit posterior sigue estando en el historial |
-| `kubectl kustomize` + **kubeconform** | Renderiza los manifiestos (más los del bonus) y los valida contra el esquema de la API de Kubernetes | Errores de tipeo o campos inexistentes antes de llegar al cluster |
+| `kubectl kustomize` + **kubeconform** | Renderiza los manifiestos (más los del agente en sandbox) y los valida contra el esquema de la API de Kubernetes | Errores de tipeo o campos inexistentes antes de llegar al cluster |
 | **kubescape** → SARIF | Controles NSA y MITRE sobre los manifiestos | Reporte para la pestaña Security |
 | kubescape gate | Falla con controles HIGH incumplidos | Sin excepciones para los manifiestos. La única excepción (C-0015, sujetos built-in del cluster) aplica solo al escaneo en vivo y está justificada en `.kubescape/exceptions.json` |
-| **kube-linter** | Buenas prácticas de k8s con `.kube-linter.yaml` | Pedido por la consigna. Complementa a kubescape con chequeos de consistencia (Services sin pods, selectores, ServiceAccounts inexistentes) |
+| **kube-linter** | Buenas prácticas de k8s con `.kube-linter.yaml` | Complementa a kubescape con chequeos de consistencia (Services sin pods, selectores, ServiceAccounts inexistentes) |
 | `docker compose config` | Valida la sintaxis del compose | Con secretos de mentira, porque los reales no existen en CI |
 
 ### Job `images` (matriz: `frontend`, `api`, `db`; necesita `go` y `dockerfiles`)
@@ -59,10 +59,10 @@ La consigna pide poder justificar el workflow línea por línea. Esta guía reco
 | `build-push-action` con `load: true`, `push: false` | Construye la imagen sin publicarla | En CI nada se publica; eso lo hace `release.yml` |
 | `cache-from/to: type=gha` | Caché de capas entre runs | Builds más cortos |
 | Trivy image → **SARIF** | Vulnerabilidades y secretos de la imagen, todas las severidades | Pestaña Security |
-| Trivy image → **JSON** | Mismo escaneo en JSON | **Reporte reproducible** que pide el entregable 2 |
+| Trivy image → **JSON** | Mismo escaneo en JSON | **Reporte reproducible**, que se puede volver a procesar |
 | `upload-artifact` `scan-report-<app>` con `if: always()` | Guarda SARIF y JSON como artefacto del run | `if: always()` hace que el reporte se guarde **aunque el gate falle**: justo en ese caso es el que más se necesita |
-| Trivy **gate** `severity: HIGH,CRITICAL`, `exit-code: 1` | Falla el job si hay alguna HIGH o CRITICAL, o algún secreto | El gate que pide la consigna |
-| SBOM CycloneDX | Inventario de componentes de la imagen | Entregable 6. Se guarda 90 días como artefacto |
+| Trivy **gate** `severity: HIGH,CRITICAL`, `exit-code: 1` | Falla el job si hay alguna HIGH o CRITICAL, o algún secreto | Ninguna imagen con vulnerabilidades HIGH o CRITICAL llega al registry |
+| SBOM CycloneDX | Inventario de componentes de la imagen | Se guarda 90 días como artefacto |
 | Check de usuario no root | Lee el `USER` de la imagen y falla si es root | Defensa extra: el Dockerfile podría cambiar sin que nadie lo note |
 | `docker save` + artefacto `image-<app>` | Pasa la imagen a los jobs e2e | Se prueba exactamente la imagen escaneada, sin rebuild |
 
@@ -83,7 +83,7 @@ Carga las tres imágenes del artefacto, genera secretos, levanta el compose con 
 | Pod root que **tiene que** ser rechazado | Prueba que Pod Security Admission `restricted` está activo de verdad |
 | `make k8s-smoke` | Mismas pruebas funcionales contra el NodePort |
 | `make netpol-test` | Matriz de 13 casos de red: front→api y api→db permitidos; sentidos inversos, internet y otros namespaces bloqueados |
-| `make agent-apply agent-test` | Bonus: despliega el agente en sandbox y prueba desde adentro que su tráfico saliente no autorizado queda bloqueado |
+| `make agent-apply agent-test` | Despliega el agente en sandbox y prueba desde adentro que su tráfico saliente no autorizado queda bloqueado |
 | Diagnóstico `if: failure()` | Recursos, describe y logs para entender una falla sin reproducirla |
 
 ## `codeql.yml`

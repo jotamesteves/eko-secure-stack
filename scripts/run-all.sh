@@ -172,8 +172,8 @@ if [[ $WITH_KIND -eq 1 ]]; then
   if have kubescape; then
     step kubescape-live "k8s: kubescape en vivo" k8s-apply      make kubescape-live
   else skip kubescape-live "k8s: kubescape en vivo" "kubescape no instalado"; fi
-  step agent-apply "bonus: agente en sandbox"     kind-up        make agent-apply
-  step agent-test  "bonus: aislamiento del agente" agent-apply,k8s-apply make agent-test
+  step agent-apply "agente en sandbox"     kind-up        make agent-apply
+  step agent-test  "aislamiento del agente" agent-apply,k8s-apply make agent-test
   if [[ $KEEP -eq 0 ]]; then step kind-down "k8s: limpieza" kind-up kind_down; fi
 else skip kind "Kubernetes" "--no-kind"; fi
 

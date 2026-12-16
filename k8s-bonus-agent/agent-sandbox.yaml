@@ -1,4 +1,4 @@
-# BONUS: AI agent in a sandbox, isolated from the rest of the cluster.
+# AI agent in a sandbox, isolated from the rest of the cluster.
 #
 #   agent ──► llm-gateway:8080          (its only allowed destination, + DNS)
 #   agent ──X internet, eko api/db, kube-apiserver, cloud metadata

@@ -1,4 +1,4 @@
-# Local cluster for the Kubernetes deliverable.
+# Local cluster for the Kubernetes deployment.
 #   kind create cluster --name eko --config kind/kind-config.yaml
 # Use a recent kind (v0.33+): older kindnet accepted NetworkPolicies without enforcing them.
 # scripts/netpol-test.sh detects a cluster that ignores them.

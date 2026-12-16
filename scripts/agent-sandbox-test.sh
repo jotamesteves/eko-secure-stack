@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BONUS evidence: runs checks INSIDE the agent pod and prints a pass/fail table.
+# Evidence: runs checks INSIDE the agent pod and prints a pass/fail table.
 #   make agent-apply && make agent-test
 set -Euo pipefail
 # Always target an explicit context (set by the Makefile: kind-eko or docker-desktop),

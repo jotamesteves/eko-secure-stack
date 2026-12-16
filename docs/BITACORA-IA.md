@@ -1,10 +1,10 @@
-# Bitácora de uso de IA (entregable 7)
+# Bitácora de uso de IA
 
 **Asistente:** Claude (Anthropic), en dos modos:
 - **Chat con acceso a la carpeta:** escribió código y documentación, pero no podía ejecutar Docker ni salir a internet.
 - **Claude Code en la terminal:** ejecutó y corrigió el pipeline en mi máquina (sección 3).
 
-**Regla de trabajo** (la de la cursada): la IA propone, yo apruebo y el pipeline verifica. Los escáneres (Trivy, hadolint, kube-linter, kubescape, gitleaks, CodeQL) son la fuente de verdad, no la IA.
+**Regla de trabajo:** la IA propone, yo apruebo y el pipeline verifica. Los escáneres (Trivy, hadolint, kube-linter, kubescape, gitleaks, CodeQL) son la fuente de verdad, no la IA.
 
 **Datos sensibles:** ningún prompt tuvo secretos, tokens ni datos personales.
 - Los secretos se generan en mi máquina con `openssl rand` dentro de `./secrets/`, que está en `.gitignore`.
@@ -15,7 +15,7 @@
 
 | # | Prompt (resumido) | Qué propuso la IA | Decisión | Justificación |
 |---|---|---|---|---|
-| 1 | "Armá un resumen de la cursada y una presentación apta para todo público: qué es un contenedor, Kubernetes, VM vs contenedor, mascotas vs ganado" | Resumen de los 5 módulos y un deck de 13 slides | Modificada | Al revisar el resumen contra las slides se quitó una afirmación (multi-stage build) que no estaba en el material del curso |
+| 1 | "Armá un resumen de los temas y una presentación apta para todo público: qué es un contenedor, Kubernetes, VM vs contenedor, mascotas vs ganado" | Resumen de los 5 módulos y un deck de 13 slides | Modificada | Al revisar el resumen contra las slides se quitó una afirmación (multi-stage build) que no estaba en el material del curso |
 | 2 | "Armá la entrega segura con distroless de GCP, OWASP y buenos checks en Actions; todo local" | Preguntó lenguaje, base de datos, cluster local y registry. Elegí Go, Postgres, kind y Docker Hub | Aceptada | Go permite un binario estático sobre `distroless/static`, la imagen más chica posible |
 | 3 | (misma) | Dijo que la fecha de entrega ya había pasado (4/12, según el PDF viejo) | **Rechazada** | La fecha real era el 15/12. La IA usó un documento desactualizado: hay que verificar contra la fuente vigente |
 | 4 | (misma) | `make scan` corría Trivy montando `/var/run/docker.sock` en el contenedor | **Modificada (inseguro)** | Montar el socket da control total del daemon, equivalente a root en el host (OWASP Docker Cheat Sheet, regla 1). Se detectó al mapear cada control contra OWASP en `SECURITY.md`. Ahora se hace `docker save` y Trivy lee el tar con `--input` |
@@ -29,8 +29,8 @@
 | 12 | (misma) | Pods de prueba con la etiqueta `app.kubernetes.io/name=api` | **Modificada (incorrecto)** | El ReplicaSet de la API habría adoptado esos pods, pudiendo borrar réplicas reales, y el Service les habría mandado tráfico. Se creó una etiqueta propia para las políticas: `netpol.eko/role` |
 | 13 | (misma) | En `smoke.sh`, negaciones con `bash -c '! "$@"' _ reach …` | **Modificada (incorrecto)** | `reach` es una función y no existe dentro del `bash -c` nuevo: el check habría dado siempre el mismo resultado. Se reemplazó por una función `not()` en el mismo shell |
 | 14 | "¿Hay algún script para tener un archivo de cómo le fue a todo?" | `make verify`: corre todo, sigue ante fallas y deja SUMMARY.md, JSON, logs y un .tgz con los secretos tapados | Aceptada | Lo probó con herramientas simuladas y confirmó que el token de prueba no aparecía en ningún archivo |
-| 15 | Consigna actualizada (7 entregables) | kube-linter, reportes SARIF/JSON como artefacto, job que falla a propósito, SBOM firmado, esta bitácora | Aceptada | `apps/gate-demo` es vulnerable a propósito, nunca se publica y solo corre a mano |
-| 15b | "Revisá todo y agregá lo que falte" | Bonus: agente en sandbox con un gateway como único destino, y 13 pruebas desde adentro del pod | Aceptada | La IA notó que kube-linter iba a exigir probes al agente y las agregó antes de correrlo. El agente es un stand-in (busybox): el objetivo era probar el aislamiento, no el modelo |
+| 15 | Requisitos actualizados | kube-linter, reportes SARIF/JSON como artefacto, job que falla a propósito, SBOM firmado, esta bitácora | Aceptada | `apps/gate-demo` es vulnerable a propósito, nunca se publica y solo corre a mano |
+| 15b | "Revisá todo y agregá lo que falte" | Agente en sandbox con un gateway como único destino, y 13 pruebas desde adentro del pod | Aceptada | La IA notó que kube-linter iba a exigir probes al agente y las agregó antes de correrlo. El agente es un stand-in (busybox): el objetivo era probar el aislamiento, no el modelo |
 | 15c | "Me hiciste instalar kind, pero íbamos a usar el cluster que trae Docker Desktop" | Soporte para los dos clusters (`CLUSTER=kind` o `docker-desktop`), `kubectl` siempre con contexto explícito, y aviso automático si el cluster no aplica NetworkPolicies | **Modificada** | La IA había elegido kind sin preguntar. Se agregó Docker Desktop (modo kubeadm, comparte imágenes con Docker). Al hacerlo detectó un riesgo previo: los comandos usaban el contexto "actual" de kubectl y podían aplicar los manifiestos a otro cluster configurado en la máquina. Se fijó el contexto en todos los comandos. El CI sigue con kind porque sí aplica NetworkPolicies |
 | 16 | (varias) | Archivos de secretos con permiso `0644` | Aceptada con justificación | Los contenedores corren con otro UID y necesitan leer el bind mount. La protección está en la carpeta `secrets/`, que es `0700` |
 | 17 | (varias) | API→DB sin TLS (`DB_SSLMODE=disable`) | Aceptada como riesgo residual | El tráfico va por una red interna o restringido por NetworkPolicy. Está documentado en `SECURITY.md` con el camino a `verify-full` |
@@ -38,13 +38,13 @@
 ## 2. Casos donde la IA propuso algo inseguro o incorrecto
 
 **Inseguro: montar `docker.sock` para escanear (fila 4).**
-El target `scan` del Makefile levantaba Trivy con `-v /var/run/docker.sock:/var/run/docker.sock`. Es el ejemplo que da la propia cursada (cap. 2), pero el OWASP Docker Security Cheat Sheet lo prohíbe en su regla 1: quien accede al socket controla el daemon y, con eso, el host. Lo detectamos al completar la tabla de `SECURITY.md`, donde cada control tiene que citar su regla de OWASP. Ese chequeo cruzado obliga a mirar lo que *no* cumple. Corrección: `docker save` de la imagen a un tar y `trivy image --input`, sin socket.
+El target `scan` del Makefile levantaba Trivy con `-v /var/run/docker.sock:/var/run/docker.sock`. Es un patrón muy difundido, pero el OWASP Docker Security Cheat Sheet lo prohíbe en su regla 1: quien accede al socket controla el daemon y, con eso, el host. Lo detectamos al completar la tabla de `SECURITY.md`, donde cada control tiene que citar su regla de OWASP. Ese chequeo cruzado obliga a mirar lo que *no* cumple. Corrección: `docker save` de la imagen a un tar y `trivy image --input`, sin socket.
 
 **Incorrecto: pods de prueba adoptados por el ReplicaSet (fila 12).**
 Para probar las NetworkPolicies, la IA iba a crear pods con la misma etiqueta que la API. Un ReplicaSet adopta los pods huérfanos que coinciden con su selector, así que la prueba podía hacer que Kubernetes borrara una réplica real. Además, el Service habría enviado tráfico de usuarios al pod de prueba. Lo detectamos al revisar el diseño antes de ejecutar. Corrección: las políticas seleccionan por `netpol.eko/role`, una etiqueta que no usa ningún Deployment ni Service.
 
 **Incorrecto: dato desactualizado (fila 3).**
-La IA afirmó que el plazo ya había vencido, basándose en el PDF de una versión anterior de la consigna. Lo corregí con el mail vigente. Lección: la IA no sabe qué documento es el último; lo sé yo.
+La IA afirmó que el plazo ya había vencido, basándose en una versión anterior de los requisitos. Lo corregí con la versión vigente. Lección: la IA no sabe qué documento es el último; lo sé yo.
 
 ## 3. Sesión en la terminal (Claude Code)
 
