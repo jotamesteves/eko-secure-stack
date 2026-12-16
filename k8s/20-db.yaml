@@ -40,7 +40,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: postgres
-          image: eko-db:1.0.0
+          image: eko-db:1.0.1
           imagePullPolicy: IfNotPresent
           ports:
             - { name: postgres, containerPort: 5432 }

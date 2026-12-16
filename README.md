@@ -87,7 +87,7 @@ make down        # baja todo y borra el volumen de la base
 Para correr las imágenes publicadas en vez de construirlas:
 
 ```bash
-REGISTRY=docker.io/<usuario> TAG=1.0.0 docker compose up -d --no-build --wait
+REGISTRY=docker.io/<usuario> TAG=1.0.1 docker compose up -d --no-build --wait
 ```
 
 Qué tiene el compose:

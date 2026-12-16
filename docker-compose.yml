@@ -9,7 +9,7 @@
 #   host 127.0.0.1:8080 ──> frontend ──(backend, internal)──> api ──(data, internal)──> db
 #
 # Override REGISTRY / TAG to run the published images, e.g.
-#   REGISTRY=docker.io/<user> TAG=1.0.0 docker compose up -d
+#   REGISTRY=docker.io/<user> TAG=1.0.1 docker compose up -d
 
 name: eko-secure-stack
 
@@ -26,10 +26,10 @@ x-hardening: &hardening
 services:
   frontend:
     <<: *hardening
-    image: ${REGISTRY:-localhost:5000}/eko-frontend:${TAG:-1.0.0}
+    image: ${REGISTRY:-localhost:5000}/eko-frontend:${TAG:-1.0.1}
     build:
       context: ./apps/frontend
-      args: { VERSION: "${TAG:-1.0.0}" }
+      args: { VERSION: "${TAG:-1.0.1}" }
     user: "65532:65532"
     ports:
       - "127.0.0.1:8080:8080"         # bound to loopback only
@@ -52,10 +52,10 @@ services:
 
   api:
     <<: *hardening
-    image: ${REGISTRY:-localhost:5000}/eko-api:${TAG:-1.0.0}
+    image: ${REGISTRY:-localhost:5000}/eko-api:${TAG:-1.0.1}
     build:
       context: ./apps/api
-      args: { VERSION: "${TAG:-1.0.0}" }
+      args: { VERSION: "${TAG:-1.0.1}" }
     user: "65532:65532"
     # No "ports": the API is only reachable from the frontend.
     environment:
@@ -84,10 +84,10 @@ services:
 
   db:
     <<: *hardening
-    image: ${REGISTRY:-localhost:5000}/eko-db:${TAG:-1.0.0}
+    image: ${REGISTRY:-localhost:5000}/eko-db:${TAG:-1.0.1}
     build:
       context: ./apps/db
-      args: { VERSION: "${TAG:-1.0.0}" }
+      args: { VERSION: "${TAG:-1.0.1}" }
     user: "10070:10070"
     environment:
       POSTGRES_DB: eko

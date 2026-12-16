@@ -5,7 +5,7 @@ SHELL := /usr/bin/env bash -Eeuo pipefail
 .SHELLFLAGS := -c
 .DEFAULT_GOAL := help
 
-TAG        ?= 1.0.0
+TAG        ?= 1.0.1
 REGISTRY   ?= localhost:5000
 IMAGES     := frontend api db
 GO_IMAGE   ?= golang:1.27-alpine

@@ -43,7 +43,7 @@ RUN="reports/runs/$TS"
 mkdir -p "$RUN/logs" "$RUN/status" "$RUN/artifacts"
 STEPS_FILE="$RUN/steps.tsv"; : > "$STEPS_FILE"
 N=0; STOP=0
-export TAG="${TAG:-1.0.0}" REGISTRY="${REGISTRY:-localhost:5000}"
+export TAG="${TAG:-1.0.1}" REGISTRY="${REGISTRY:-localhost:5000}"
 
 # ---------- helpers ----------
 redact() {  # replace every secret value with <REDACTED>

@@ -108,8 +108,8 @@ CodeQL con el set `security-extended` sobre Go, JavaScript (el front) y los prop
 ## Cómo se verifica una imagen publicada
 
 ```bash
-cosign verify docker.io/<usuario>/eko-api:1.0.0 \
-  --certificate-identity https://github.com/<usuario>/<repo>/.github/workflows/release.yml@refs/tags/v1.0.0 \
+cosign verify docker.io/<usuario>/eko-api:1.0.1 \
+  --certificate-identity https://github.com/<usuario>/<repo>/.github/workflows/release.yml@refs/tags/v1.0.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

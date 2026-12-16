@@ -16,10 +16,10 @@ resources:
 images:
   - name: eko-frontend
     newName: localhost:5000/eko-frontend
-    newTag: 1.0.0
+    newTag: 1.0.1
   - name: eko-api
     newName: localhost:5000/eko-api
-    newTag: 1.0.0
+    newTag: 1.0.1
   - name: eko-db
     newName: localhost:5000/eko-db
-    newTag: 1.0.0
+    newTag: 1.0.1

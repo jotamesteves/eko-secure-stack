@@ -4,7 +4,7 @@
 # or print this markdown (it links each detailed report).
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
-REGISTRY="${REGISTRY:-localhost:5000}"; TAG="${TAG:-1.0.0}"
+REGISTRY="${REGISTRY:-localhost:5000}"; TAG="${TAG:-1.0.1}"
 out=reports/REPORTE.md
 trivy_ver="$(docker run --rm "${TRIVY_IMAGE:-aquasec/trivy:0.67.2}" --version 2>/dev/null | head -1 || echo unknown)"
 
