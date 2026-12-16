@@ -6,6 +6,7 @@
 #   scripts/run-all.sh --cluster docker-desktop   # use Docker Desktop's Kubernetes instead of kind
 #   scripts/run-all.sh --keep       # leave compose and the kind cluster running
 #   scripts/run-all.sh --fail-fast  # stop at the first failure
+#   scripts/run-all.sh --check      # only check the prerequisites and exit
 #
 # Output: reports/runs/<timestamp>/
 #   SUMMARY.md     human-readable result (open this first)
@@ -19,7 +20,7 @@
 set -Euo pipefail
 cd "$(dirname "$0")/.."
 
-WITH_KIND=1; WITH_COMPOSE=1; KEEP=0; FAIL_FAST=0
+WITH_KIND=1; WITH_COMPOSE=1; KEEP=0; FAIL_FAST=0; CHECK=0
 CLUSTER="${CLUSTER:-kind}"
 args=("$@"); i=0
 while [[ $i -lt ${#args[@]} ]]; do
@@ -31,6 +32,7 @@ while [[ $i -lt ${#args[@]} ]]; do
     --no-compose) WITH_COMPOSE=0 ;;
     --keep) KEEP=1 ;;
     --fail-fast) FAIL_FAST=1 ;;
+    --check) CHECK=1 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
@@ -136,6 +138,12 @@ bootstrap_step() {
     docker run --rm -v "$PWD/apps/api:/src" -w /src golang:1.27-alpine go mod verify; return; fi
   make bootstrap
 }
+
+if [[ $CHECK -eq 1 ]]; then
+  rm -rf "$RUN"
+  if prereqs; then env_info; echo; echo "OK: everything required is installed. Next: make verify"; exit 0; fi
+  echo; echo "Install what is missing (see README, Requirements) and run make doctor again."; exit 1
+fi
 
 # ---------- pipeline ----------
 echo "== eko-secure-stack · corrida $TS"

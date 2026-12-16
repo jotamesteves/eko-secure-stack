@@ -226,7 +226,7 @@ verify-sign: ## Verify cosign signature + SBOM of the published images: make ver
 	    --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null && echo "OK eko-$$d (firma + SBOM)"; \
 	done
 
-publish: ## Manual push WITHOUT signature (fallback; the delivery uses release.yml): make publish DOCKERHUB_USER=<user>
+publish: ## Manual push WITHOUT signature (fallback; releases go through release.yml): make publish DOCKERHUB_USER=<user>
 	@test -n "$(DOCKERHUB_USER)" || { echo "set DOCKERHUB_USER"; exit 1; }
 	for d in $(IMAGES); do \
 	  docker tag $(REGISTRY)/eko-$$d:$(TAG) docker.io/$(DOCKERHUB_USER)/eko-$$d:$(TAG); \
@@ -235,7 +235,10 @@ publish: ## Manual push WITHOUT signature (fallback; the delivery uses release.y
 	done
 
 # ---------- all-in-one ----------
-.PHONY: verify
+.PHONY: doctor verify
+doctor: ## Check that the required tools are installed (run this first)
+	@scripts/run-all.sh --check $(ARGS)
+
 verify: ## Run EVERYTHING, keep going on failures, write reports/runs/<ts>/SUMMARY.md + .tgz
 	scripts/run-all.sh $(ARGS)
 

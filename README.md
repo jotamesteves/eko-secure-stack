@@ -1,12 +1,14 @@
 # eko-secure-stack
 
-Una app de notas en tres capas (Front End, API, Base de datos), empaquetada en imágenes endurecidas y desplegable con **Docker Compose** y con **Kubernetes**. Todo corre en local. Los controles de seguridad y su mapeo a OWASP están en [SECURITY.md](SECURITY.md).
+Una app de notas en tres capas (front end, API y base de datos), empaquetada en imágenes endurecidas y desplegable con **Docker Compose** o con **Kubernetes**. Todo corre en local. El repo incluye el pipeline DevSecOps que la construye, la escanea, la firma y la publica.
+
+Los controles de seguridad, su mapeo a OWASP/CIS y los riesgos aceptados están en [SECURITY.md](SECURITY.md).
 
 | Capa | Imagen | Base | Usuario | Shell |
 |---|---|---|---|---|
-| Front End | `eko-frontend` | `gcr.io/distroless/static-debian13:nonroot` | 65532 | No |
+| Front end | `eko-frontend` | `gcr.io/distroless/static-debian13:nonroot` | 65532 | No |
 | API | `eko-api` | `gcr.io/distroless/static-debian13:nonroot` | 65532 | No |
-| Database | `eko-db` | `postgres:17-alpine` endurecida | 10070 | Sí (la necesita el entrypoint de Postgres) |
+| Base de datos | `eko-db` | `postgres:17-alpine` endurecida | 10070 | Sí (la necesita el entrypoint de Postgres) |
 
 ```
  navegador ──► 127.0.0.1:8080 ──► frontend ──(red interna)──► api ──(red interna)──► db
@@ -15,129 +17,177 @@ Una app de notas en tres capas (Front End, API, Base de datos), empaquetada en i
                                   │ rate limit, CSP           │
 ```
 
-Solo el front está publicado, y solo en `127.0.0.1`. La API y la base no tienen puertos hacia el host. El navegador nunca ve el token de la API: lo agrega el front del lado del servidor.
+Solo el front está publicado, y solo en `127.0.0.1`. La API y la base no tienen puertos hacia el host. El navegador nunca ve el token de la API, porque lo agrega el front del lado del servidor.
+
+## Contenido
+
+- [Qué incluye](#qué-incluye)
+- [Requisitos](#requisitos)
+- [Inicio rápido](#inicio-rápido)
+- [Secretos](#secretos)
+- [Docker Compose](#docker-compose)
+- [Kubernetes](#kubernetes)
+- [Escaneo de seguridad](#escaneo-de-seguridad)
+- [CI/CD y publicación](#cicd-y-publicación)
+- [Verificar las imágenes publicadas](#verificar-las-imágenes-publicadas)
+- [Estructura del repo](#estructura-del-repo)
+- [Problemas comunes](#problemas-comunes)
 
 ## Qué incluye
 
 | Área | Qué incluye | Dónde |
 |---|---|---|
-| Imágenes | 3 imágenes endurecidas, publicadas con tag y digest | Docker Hub: `eko-frontend`, `eko-api`, `eko-db`. Las publica `release.yml`; tags y digests quedan en el GitHub Release |
-| Escaneo | Sin vulnerabilidades HIGH ni CRITICAL; reportes HTML/PDF, SARIF y JSON | Artefactos `scan-report-*` de cada run de `ci`, y `make report` en local (HTML para imprimir a PDF) |
-| Docker Compose | Usuarios no root y secretos como archivos, nunca en texto plano | [`docker-compose.yml`](docker-compose.yml) + este README |
-| Kubernetes | Pod Security Standards `restricted` y NetworkPolicy | [`k8s/`](k8s) + sección [Kubernetes](#kubernetes-kind) |
-| Pipeline DevSecOps | gitleaks, hadolint, kube-linter, gate de Trivy, reportes como artefacto y un run que falla a propósito | [`ci.yml`](.github/workflows/ci.yml), explicado en [docs/PIPELINE.md](docs/PIPELINE.md). El run que falla: *Run workflow* con `gate_demo` |
-| Supply chain | SBOM y firma con cosign | [`release.yml`](.github/workflows/release.yml): SBOM CycloneDX, firma keyless y attestation. Comando en el Release y en `make verify-sign` |
-| Uso de IA | Bitácora de decisiones | [docs/BITACORA-IA.md](docs/BITACORA-IA.md) |
-| Agente de IA | Agente aislado en un sandbox | [`k8s-bonus-agent/`](k8s-bonus-agent) + `make agent-apply agent-test` (evidencia en el run de CI) |
+| Imágenes | 3 imágenes endurecidas, publicadas con tag y digest | Docker Hub: `eko-frontend`, `eko-api` y `eko-db`. Las publica `release.yml`, y los tags y digests quedan en el GitHub Release |
+| Escaneo | Sin vulnerabilidades HIGH ni CRITICAL; reportes en HTML/PDF, SARIF y JSON | Artefactos `scan-report-*` de cada run de `ci` y `make report` en local |
+| Docker Compose | Usuarios no root y secretos como archivos, nunca en texto plano | [`docker-compose.yml`](docker-compose.yml) |
+| Kubernetes | Pod Security Standards `restricted`, NetworkPolicy, RBAC mínimo y cuotas | [`k8s/`](k8s) |
+| Pipeline DevSecOps | gitleaks, hadolint, kube-linter, kubescape, gate de Trivy, reportes como artefacto y un run que falla a propósito | [`ci.yml`](.github/workflows/ci.yml), explicado en [docs/PIPELINE.md](docs/PIPELINE.md) |
+| Supply chain | SBOM CycloneDX y firma keyless con cosign | [`release.yml`](.github/workflows/release.yml) |
+| Agente de IA | Agente aislado en un sandbox: solo puede hablar con su gateway | [`k8s-bonus-agent/`](k8s-bonus-agent) |
+| Uso de IA | Bitácora de decisiones tomadas con asistencia de IA | [docs/BITACORA-IA.md](docs/BITACORA-IA.md) |
 
 ## Requisitos
 
-- Docker 24+ con Compose v2 y BuildKit (Docker Desktop sirve)
-- `make`, `openssl`, `curl`
-- Para Kubernetes: [`kind`](https://kind.sigs.k8s.io/) v0.33+, `kubectl` y [`kubescape`](https://github.com/kubescape/kubescape) (`brew install kubescape`)
-- [`cosign`](https://github.com/sigstore/cosign) para verificar la firma de las imágenes distroless
-- Opcional: `gh` (GitHub CLI) para fijar las Actions por SHA
+| Herramienta | Versión | Para qué | Instalación (macOS) |
+|---|---|---|---|
+| Docker con Compose v2 y BuildKit | 24+ | Todo: builds, tests y escáneres corren en contenedores | [Docker Desktop](https://docs.docker.com/desktop/) |
+| `make`, `curl`, `openssl`, `perl` | — | Orquestación, smoke tests y generación de secretos | Vienen con macOS y con la mayoría de las distros Linux |
+| `kind` | 0.33+ | Cluster Kubernetes local | `brew install kind` |
+| `kubectl` | 1.33+ | Desplegar y probar en el cluster | `brew install kubectl` |
+| `kubescape` | 4.x | Postura de seguridad de Kubernetes | `brew install kubescape` |
+| `cosign` | 2.x o 3.x | Verificar firmas de imágenes | `brew install cosign` |
+| `gh` (opcional) | — | Fijar las Actions por SHA (`make pin`) | `brew install gh` |
 
-No hace falta tener Go instalado: los builds y tests corren en contenedores.
+No hace falta tener Go, Trivy, hadolint ni kube-linter: corren en contenedores con versión fija.
 
-## Probar todo de una (en cualquier máquina)
+En Linux, instalá kind, kubectl, kubescape y cosign desde sus releases oficiales. Los comandos son los mismos.
 
+Para comprobar qué tenés instalado:
 
 ```bash
-make verify                     # compose + kind
-make verify ARGS=--no-kind      # sin Kubernetes
-make verify ARGS="--keep"       # deja compose y el cluster levantados
+make doctor
 ```
 
-Corre todos los pasos en orden, sigue aunque alguno falle (salvo `--fail-fast`) y saltea los que dependen de uno que falló. Al final deja:
+Dice qué falta. Con `ARGS=--no-kind` solo pide lo necesario para Compose.
 
-| Archivo | Para qué |
+## Inicio rápido
+
+```bash
+git clone https://github.com/jotamesteves/eko-secure-stack.git
+cd eko-secure-stack
+make doctor          # 1. revisa los requisitos
+make verify          # 2. corre todo: build, escaneos, Compose, kind y tests
+```
+
+`make verify` hace todo el ciclo en una sola corrida: genera los secretos, construye las imágenes, las escanea, levanta Compose, crea un cluster kind, despliega y prueba la red y la postura de seguridad. Si un paso falla, sigue con los demás y saltea solo los que dependen de él. Tarda entre 10 y 20 minutos la primera vez.
+
+```bash
+make verify ARGS=--no-kind       # solo Compose, sin Kubernetes
+make verify ARGS=--keep          # deja Compose y el cluster levantados al terminar
+make verify ARGS=--fail-fast     # corta en el primer error
+```
+
+El resultado queda en `reports/runs/<fecha>/`:
+
+| Archivo | Contenido |
 |---|---|
-| `reports/runs/<fecha>/SUMMARY.md` | Resultado general, entorno (SO, versiones de Docker/kind/kubectl, commit), tabla de pasos con duración, vulnerabilidades por imagen y las últimas líneas de cada falla |
-| `reports/runs/<fecha>/summary.json` | Lo mismo para procesar con scripts |
-| `reports/runs/<fecha>/logs/` | Salida completa de cada paso |
-| `reports/runs/<fecha>/artifacts/` | Reportes de Trivy, SBOM y kubescape |
-| `reports/runs/<fecha>.tgz` | Todo lo anterior en un archivo, para compartir |
+| `SUMMARY.md` | Resultado general, entorno (SO, versiones, commit), pasos con su duración, vulnerabilidades por imagen y el final del log de cada falla |
+| `summary.json` | Lo mismo, para procesar con scripts |
+| `logs/` | Salida completa de cada paso |
+| `artifacts/` | Reportes de Trivy, SBOM y kubescape |
+| `../<fecha>.tgz` | Todo lo anterior en un archivo, para compartir |
 
-Antes de escribir cada log se reemplazan por `<REDACTED>` los valores de `./secrets`. El script funciona con el bash 3.2 que trae macOS.
+Antes de escribir cada log, los valores de `./secrets` se reemplazan por `<REDACTED>`.
 
-## Primera vez (una sola vez)
+**Solo quiero ver la app funcionando** (usa las imágenes publicadas, sin build):
 
 ```bash
-make bootstrap   # resuelve las dependencias de Go y genera apps/api/go.sum
-make pin         # fija imágenes base por digest y Actions por commit SHA
-git add -A && git commit -m "pin dependencies"
+make secrets
+REGISTRY=docker.io/jotaesteves TAG=1.0.1 docker compose up -d --no-build --wait
+open http://127.0.0.1:8080
 ```
 
-`make pin` reemplaza `FROM golang:1.27-alpine` por `FROM golang:1.27-alpine@sha256:…` y `uses: actions/checkout@v5` por `uses: actions/checkout@<sha> # v5`. Antes de fijar el digest de distroless, `make pin` verifica su firma con cosign (firma keyless de Google, identidad `keyless@distroless.iam.gserviceaccount.com`). Revisá el diff antes de commitear. Desde ahí, Dependabot propone las actualizaciones.
+## Secretos
+
+No hay que importar nada para correrlo en local. Ningún secreto vive en el repo.
+
+| Dónde | Qué hace falta | Cómo |
+|---|---|---|
+| Local (Compose) | `secrets/api_token.txt`, `secrets/db_owner_password.txt`, `secrets/app_db_password.txt` | `make secrets` los genera con `openssl rand`. La carpeta está en `.gitignore`, es `0700` y no pisa archivos existentes |
+| Local (Kubernetes) | Los mismos valores, como Secrets del cluster | `make k8s-secrets`, que también corre dentro de `make k8s-apply`. `k8s/secrets.example.yaml` es solo una plantilla y no se aplica |
+| GitHub Actions: `ci.yml` y `codeql.yml` | Nada | Usan el `GITHUB_TOKEN` automático |
+| GitHub Actions: `release.yml` (solo si querés publicar desde tu fork) | `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN` | Settings → Secrets and variables → Actions. El token se crea en Docker Hub (Account settings → Personal access tokens) con permiso *Read & Write*. Nunca uses la contraseña de la cuenta |
+
+En un fork público conviene activar además *Secret scanning*, *Dependabot alerts* y *Code scanning* (Settings → Code security), para que los SARIF se vean en la pestaña Security.
 
 ## Docker Compose
 
 ```bash
-make secrets     # genera ./secrets/*.txt con openssl (está en .gitignore)
+make secrets     # genera ./secrets/*.txt
 make build       # construye las 3 imágenes
 make up          # levanta todo y espera los healthchecks
 open http://127.0.0.1:8080
-make smoke       # checks funcionales y de seguridad
+make smoke       # pruebas funcionales, de hardening y de red
 make down        # baja todo y borra el volumen de la base
-```
-
-Para correr las imágenes publicadas en vez de construirlas:
-
-```bash
-REGISTRY=docker.io/<usuario> TAG=1.0.1 docker compose up -d --no-build --wait
 ```
 
 Qué tiene el compose:
 
 - `read_only: true`, `cap_drop: [ALL]` y `no-new-privileges` en los tres servicios.
 - Usuarios no root fijos (`65532` y `10070`).
-- Tres redes: `edge` (solo el front), `backend` y `data`, las dos últimas `internal: true` (sin salida a internet).
+- Tres redes: `edge` (solo el front), `backend` y `data`. Las dos últimas son `internal: true`, sin salida a internet.
 - Secretos como archivos montados en `/run/secrets`, nunca como variables de entorno.
-- Límites de memoria, CPU y PIDs.
-- Healthchecks sin `curl`: los binarios tienen `-healthcheck` porque distroless no trae herramientas.
-- `depends_on` con `service_healthy` para el orden de arranque.
+- Límites de memoria, CPU y PIDs, y rotación de logs.
+- Healthchecks sin `curl`: los binarios tienen `-healthcheck`, porque distroless no trae herramientas.
 
-## Kubernetes (kind)
+Las variables `REGISTRY` y `TAG` se pueden fijar en un `.env` (ver [`.env.example`](.env.example)).
 
-Funciona con dos clusters locales. Todos los comandos de `kubectl` usan un contexto explícito (`kind-eko` o `docker-desktop`), así que nunca se aplica nada al cluster que tengas como "actual".
+## Kubernetes
 
-| | `CLUSTER=kind` (por defecto, igual que el CI) | `CLUSTER=docker-desktop` |
-|---|---|---|
-| Qué es | Cluster de 3 nodos creado con `kind` | El Kubernetes que trae Docker Desktop, en modo **kubeadm** |
-| Activarlo | `make kind-up` lo crea | Docker Desktop → Settings → Kubernetes → Enable (kubeadm) |
-| Imágenes | `make kind-load` las carga | Las comparte con Docker: no hace falta cargarlas |
-| Acceso | NodePort en `127.0.0.1:8081` | `port-forward` a `127.0.0.1:8081` (lo hace `make k8s-smoke`) |
-| NetworkPolicy | Las aplica con kind v0.33+ (lo prueba `make netpol-test`) | Puede no aplicarlas: `make netpol-test` lo detecta y lo avisa |
-| `make kind-down` | Borra el cluster | Borra solo los namespaces `eko` y `agent-sandbox` |
+Por defecto usa un cluster **kind** de 3 nodos, igual que el CI. Todos los comandos de `kubectl` usan un contexto explícito (`kind-eko`), así que nunca se aplica nada sobre el cluster que tengas como "actual".
 
 ```bash
-make verify ARGS="--cluster docker-desktop"
-# o paso a paso:
-make kind-up kind-load k8s-apply k8s-smoke netpol-test CLUSTER=docker-desktop
+make kind-up          # crea el cluster: 1 control plane + 2 workers
+make build kind-load  # construye las imágenes y las carga en el cluster
+make k8s-apply        # crea los Secrets, aplica k8s/ y espera el rollout
+open http://127.0.0.1:8081
+make kind-test        # smoke + matriz de red + kubescape sobre el cluster
+make agent-apply agent-test   # agente de IA en sandbox y sus pruebas de aislamiento
+make kind-down        # borra el cluster
 ```
 
-Para kind:
+También funciona con el Kubernetes de Docker Desktop en modo kubeadm (`CLUSTER=docker-desktop`). En ese modo `make kind-down` borra solo los namespaces del proyecto, y `make netpol-test` avisa si el CNI no aplica NetworkPolicies.
+
+| Archivo | Contenido |
+|---|---|
+| `00-namespace.yaml` | Namespace `eko` con Pod Security Admission **restricted**, ResourceQuota y LimitRange |
+| `01-serviceaccounts-rbac.yaml` | Una ServiceAccount por app, sin token montado, y un Role `eko-viewer` de solo lectura sin acceso a Secrets |
+| `10-configmaps.yaml` | Configuración no sensible de cada app |
+| `20-db.yaml` | StatefulSet de Postgres con PVC y Service headless |
+| `30-api.yaml` | Deployment (2 réplicas), Service ClusterIP y PodDisruptionBudget |
+| `40-frontend.yaml` | Deployment (2 réplicas), Service NodePort 30080 y PodDisruptionBudget |
+| `50-networkpolicies.yaml` | Default deny y solo los saltos front → api → db, más DNS |
+| `kustomization.yaml` | Junta todo y define el registry y el tag de las imágenes |
+
+Todos los pods tienen `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`, requests y limits, y probes.
+
+Para desplegar las imágenes publicadas, fijadas por digest:
 
 ```bash
-make kind-up      # cluster local: 1 control plane + 2 workers
-make build kind-load
-make k8s-apply    # crea Secrets desde ./secrets, aplica k8s/ y espera el rollout
-open http://127.0.0.1:8081
-make kind-test    # smoke + matriz de red + kubescape sobre el cluster
-make agent-apply agent-test   # agente de IA en sandbox
-make kind-down
+cd k8s
+kustomize edit set image eko-api=docker.io/jotaesteves/eko-api@sha256:<digest>
+# idem eko-frontend y eko-db; los digests están en el GitHub Release
 ```
 
 ### Segmentación de red
 
-Solo se pueden abrir estas conexiones; todo lo demás está bloqueado:
+Solo se pueden abrir estas conexiones. Todo lo demás está bloqueado:
 
 ```
 cualquiera ──► frontend:8080 ──► api:8080 ──► db:5432
 ```
 
-| Origen → destino | kind (NetworkPolicy) | Compose (redes Docker) |
+| Origen → destino | Kubernetes (NetworkPolicy) | Compose (redes Docker) |
 |---|---|---|
 | frontend → api | permitido | permitido |
 | api → db | permitido | permitido |
@@ -147,93 +197,91 @@ cualquiera ──► frontend:8080 ──► api:8080 ──► db:5432
 | api / db → internet | **bloqueado** | **bloqueado** (`internal: true`) |
 | otro namespace → api / db | **bloqueado** | n/a |
 
-Las respuestas de una conexión permitida siempre vuelven (las políticas tienen estado); lo que se bloquea es que el destino *inicie* una conexión hacia el origen. Compose no puede expresar dirección, por eso la regla completa se aplica en Kubernetes.
+`make netpol-test` lo comprueba en el cluster con pods efímeros que llevan la misma etiqueta `netpol.eko/role` de cada app. `make smoke` hace lo mismo en Compose, entrando al namespace de red de cada contenedor con un busybox descartable.
 
-`make netpol-test` lo prueba en kind: levanta pods efímeros con la misma etiqueta `netpol.eko/role` que cada app e intenta conectar con `nc` a las IPs de los pods. `make smoke` hace lo mismo en Compose, entrando al namespace de red de cada contenedor con un busybox descartable (las imágenes distroless no tienen `nc`).
-
-### Kubescape
+## Escaneo de seguridad
 
 ```bash
-make kubescape        # sobre los manifiestos renderizados (no necesita cluster)
-make kubescape-live   # sobre el namespace eko del cluster kind
+make scan            # Trivy sobre las 3 imágenes: falla con cualquier HIGH o CRITICAL; deja SBOM y reportes HTML/TXT
+make report          # arma reports/REPORTE.md con el resumen
+make scan-config     # Trivy misconfig sobre Dockerfiles, compose y manifiestos
+make scan-secrets    # busca secretos en el repo
+make lint            # hadolint sobre los Dockerfiles
+make kube-lint       # kube-linter sobre los manifiestos
+make kubescape       # kubescape sobre los manifiestos (no necesita cluster)
+make kubescape-live  # kubescape (NSA, MITRE y CIS) sobre el cluster
 ```
 
-Fallan si hay controles HIGH o CRITICAL incumplidos y dejan el detalle en `reports/kubescape-*.html`. Los manifiestos no tienen excepciones. La única, en `.kubescape/exceptions.json`, es solo para el escaneo en vivo: C-0015 sobre tres sujetos que crea el propio cluster (`system:masters`, `kubeadm:cluster-admins`, `system:kube-controller-manager`) y que no son de este proyecto. Como `--severity-threshold` de kubescape 4 cuenta también lo exceptuado, el gate en vivo lo hace `scripts/kubescape-gate.py` sobre el JSON: falla con cualquier HIGH/CRITICAL sin excepción. El reporte HTML del escaneo en vivo incluye además CIS v1.10 (informativo, sin gate). En los namespaces del proyecto quedan dos hallazgos Medium a propósito: C-0053 sobre `eko-viewer`, la ServiceAccount de solo lectura y sin token montado que existe para observar el namespace, y C-0209, que kubescape marca en todo namespace para revisión manual. El resto (cluster-admin, comodines, acceso a secrets, proxy, etc.) son ClusterRoleBindings que trae kind (`system:masters`, `kubeadm:cluster-admins`, `system:kube-controller-manager`, `system:kube-scheduler`, `kube-apiserver-kubelet-client`). Los controles marcados "Action Required" leen el host (kubelet, etcd, PKI) y necesitan el operador de kubescape, que no se instala en este laboratorio. Las rutas de los secretos (`*_PASSWORD_FILE`, `*_TOKEN_FILE`) no van en ConfigMaps: las apps usan `/run/secrets/<nombre>` por defecto y la única que hace falta declarar (`POSTGRES_PASSWORD_FILE`) está en el spec del StatefulSet.
+Criterio: cero hallazgos HIGH o CRITICAL sin corregir. Las únicas excepciones cubren el RBAC que el propio cluster crea para su control plane, están acotadas en [`.kubescape/exceptions.json`](.kubescape/exceptions.json) y justificadas en [SECURITY.md](SECURITY.md#criterio-de-aceptación-y-excepciones).
 
-| Archivo | Contenido |
+## CI/CD y publicación
+
+| Workflow | Qué hace |
 |---|---|
-| `00-namespace.yaml` | Namespace `eko` con Pod Security Admission **restricted**, ResourceQuota y LimitRange |
-| `01-serviceaccounts-rbac.yaml` | Una ServiceAccount por app sin token montado; Role `eko-viewer` de solo lectura y sin acceso a Secrets |
-| `10-configmaps.yaml` | Configuración no sensible de cada app |
-| `secrets.example.yaml` | Plantilla. **No** se aplica: los Secrets reales los crea `make k8s-secrets` desde `./secrets` |
-| `20-db.yaml` | StatefulSet de Postgres con PVC y Service headless |
-| `30-api.yaml` | Deployment (2 réplicas), Service ClusterIP y PodDisruptionBudget |
-| `40-frontend.yaml` | Deployment (2 réplicas), Service NodePort 30080 (solo para kind) y PodDisruptionBudget |
-| `50-networkpolicies.yaml` | Default deny y solo los saltos front→api→db más DNS |
-| `kustomization.yaml` | Junta todo y define registry/tag de las imágenes |
-
-Todos los pods: `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`, requests y limits, probes.
-
-Para usar las imágenes publicadas, por digest:
-
-```bash
-cd k8s
-kustomize edit set image eko-api=docker.io/<usuario>/eko-api@sha256:<digest>
-# idem eko-frontend y eko-db
-```
-
-## Escaneo de vulnerabilidades
-
-```bash
-make scan          # Trivy sobre las 3 imágenes. Falla si hay alguna HIGH o CRITICAL
-make report        # arma reports/REPORTE.md
-make scan-config   # Trivy misconfig sobre Dockerfiles y manifiestos
-make scan-secrets  # busca secretos en el repo
-```
-
-Para un informe en PDF, abrí `reports/eko-frontend.html`, `eko-api.html` y `eko-db.html` en el navegador e imprimilos como PDF, o adjuntá `REPORTE.md`.
-
-## Publicar las imágenes
-
-Con un **access token** de Docker Hub (Account settings → Personal access tokens, permiso Read & Write), no con la contraseña:
-
-```bash
-docker login -u <usuario>          # pega el token cuando pida password
-make publish DOCKERHUB_USER=<usuario>
-```
-
-El comando imprime cada imagen con su digest. Verificá que los repositorios estén en **Public** en Docker Hub.
-
-Alternativa automatizada: `git tag v1.0.1 && git push --tags` dispara `release.yml`, que escanea, publica multi-arch (amd64 + arm64), adjunta SBOM y provenance SLSA y firma con cosign. Necesita los secrets `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN` en el repo.
-
-## CI (GitHub Actions)
-
-| Workflow | Qué controla |
-|---|---|
-| `ci.yml` | gofmt, go vet, tests con `-race`, staticcheck, **gosec** (SAST), **govulncheck**, **hadolint**, **gitleaks** en todo el historial, **kube-linter**, **kubescape**, **kubeconform**, **Trivy** config, build de imágenes con verificación de firma de distroless, **Trivy image** con gate HIGH/CRITICAL y reportes SARIF/JSON como artefacto, SBOM CycloneDX, e2e con Compose y en kind (PSA, matriz de red, sandbox del agente). Con `gate_demo` corre además una imagen vulnerable a propósito para mostrar el gate fallando. Explicado en [docs/PIPELINE.md](docs/PIPELINE.md) |
+| `ci.yml` | gofmt, go vet, tests con `-race`, staticcheck, **gosec**, **govulncheck**, **hadolint**, **gitleaks** sobre todo el historial, **kube-linter**, **kubescape**, **kubeconform**, Trivy config, build con verificación de la firma de distroless, **gate de Trivy** HIGH/CRITICAL, reportes SARIF/JSON como artefacto, SBOM y pruebas e2e en Compose y en kind. *Run workflow* con `gate_demo` construye además una imagen vulnerable a propósito para mostrar que el gate falla |
 | `codeql.yml` | CodeQL `security-extended` para Go, JavaScript y los propios workflows |
-| `release.yml` | Gate de Trivy, push multi-arch, SBOM + provenance, firma keyless con cosign, SBOM firmado como attestation, verificación en el mismo run y GitHub Release con digests y comandos `cosign verify` |
+| `release.yml` | Con un tag `v*.*.*`: gate de Trivy, push multi-arch (amd64 + arm64), SBOM y provenance, firma keyless con cosign, SBOM firmado como attestation, autoverificación y GitHub Release con digests y comandos de verificación |
 | `dependabot.yml` | Actualizaciones semanales de módulos Go, imágenes base y Actions |
 
-Todos los jobs usan `permissions` mínimas, `persist-credentials: false` y `harden-runner`.
+Todos los jobs usan `permissions` mínimas, `persist-credentials: false` y `harden-runner`. Cada bloque está explicado en [docs/PIPELINE.md](docs/PIPELINE.md).
 
-## Estructura
+Para publicar una versión:
+
+```bash
+git tag v1.0.2 && git push origin v1.0.2
+```
+
+Mantenimiento: `make pin` fija las imágenes base por digest (verificando antes la firma de distroless) y las Actions por commit SHA. Después, Dependabot propone las actualizaciones.
+
+## Verificar las imágenes publicadas
+
+```bash
+make verify-sign DOCKERHUB_USER=jotaesteves GH_REPO=jotamesteves/eko-secure-stack
+```
+
+Verifica con cosign la firma y el SBOM de las tres imágenes. Para una imagen sola:
+
+```bash
+cosign verify docker.io/jotaesteves/eko-api:1.0.1 \
+  --certificate-identity https://github.com/jotamesteves/eko-secure-stack/.github/workflows/release.yml@refs/tags/v1.0.1 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+## Estructura del repo
 
 ```
 apps/
-  frontend/   Go + static/ (HTML, JS, CSS) · Dockerfile distroless
-  api/        Go + pgx · Dockerfile distroless
-  db/         Postgres endurecido + initdb/01-app-role.sh
-k8s/          manifiestos + kustomization
-kind/         configuración del cluster local
-scripts/      gen-secrets, pin, smoke, report
-.github/      workflows y dependabot
+  frontend/        Go + static/ (HTML, JS, CSS) · Dockerfile distroless
+  api/             Go + pgx · Dockerfile distroless
+  db/              Postgres endurecido + initdb/01-app-role.sh
+  gate-demo/       imagen vulnerable a propósito (solo para mostrar el gate del CI)
+k8s/               manifiestos + kustomization
+k8s-bonus-agent/   sandbox del agente de IA
+kind/              configuración del cluster local
+scripts/
+  run-all.sh             make verify / make doctor: pipeline local completo
+  gen-secrets.sh         make secrets
+  smoke.sh               make smoke / k8s-smoke: pruebas funcionales y de seguridad
+  netpol-test.sh         make netpol-test: matriz de red en el cluster
+  agent-sandbox-test.sh  make agent-test: aislamiento del agente
+  kubescape-gate.py      gate de kubescape que respeta las excepciones
+  report.sh              make report
+  pin.sh                 make pin
+docs/              PIPELINE.md (el CI explicado) y BITACORA-IA.md
+.github/           workflows y dependabot
 ```
+
+`make help` lista todos los targets.
 
 ## Problemas comunes
 
-- **`missing go.sum entry`**: falta `make bootstrap`.
-- **`permission denied` leyendo `/run/secrets/...`**: corré `make secrets`; los archivos tienen que ser `0644` dentro de la carpeta `secrets/` que es `0700`.
-- **El puerto 8080 está ocupado**: cambiá `127.0.0.1:8080:8080` en el compose.
-- **`eko-db` falla el gate de Trivy**: reconstruí sin caché (`docker build --pull --no-cache apps/db`) para tomar los últimos parches de Alpine. Si un CVE no tiene fix publicado, documentalo en `.trivyignore` con justificación y fecha de vencimiento.
-- **El pod `db` queda en `CrashLoopBackOff` en kind**: `kubectl -n eko logs statefulset/db`. Si cambiaste las contraseñas después del primer arranque, borrá el PVC (`kubectl -n eko delete pvc data-db-0`).
+- **`make doctor` dice que Docker no responde**: abrí Docker Desktop y esperá a que termine de arrancar.
+- **`permission denied` leyendo `/run/secrets/...`**: corré `make secrets`. Los archivos tienen que ser `0644` dentro de `secrets/`, que es `0700`.
+- **El puerto 8080 u 8081 está ocupado**: cambiá `127.0.0.1:8080:8080` en el compose, o el `hostPort` en `kind/kind-config.yaml`.
+- **La base no arranca después de actualizar desde 1.0.0**: desde 1.0.1 Postgres corre con UID 10070 y los datos viejos tienen dueño 70. En Compose: `make down`. En kind: `kubectl --context kind-eko -n eko delete statefulset db && kubectl --context kind-eko -n eko delete pvc data-db-0`, y después `make k8s-apply`.
+- **El pod `db` queda en `CrashLoopBackOff`**: `kubectl --context kind-eko -n eko logs statefulset/db`. Si cambiaste las contraseñas después del primer arranque, borrá el PVC como en el punto anterior.
+- **`eko-db` falla el gate de Trivy**: reconstruí sin caché (`docker build --pull --no-cache apps/db`) para tomar los últimos parches de Alpine.
+
+## Licencia
+
+[MIT](LICENSE)
