@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generates local secrets in ./secrets (gitignored). Existing files are kept.
 # The folder is 0700 so only you can enter it; files are 0644 so the non-root
-# users inside the containers (uid 65532 and 70) can read the bind mounts.
+# users inside the containers (uid 65532 and 10070) can read the bind mounts.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 

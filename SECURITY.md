@@ -15,7 +15,7 @@ Cada control indica dónde está implementado y qué referencia cubre. Referenci
 | Multi-stage: compiladores y código fuente no llegan a la imagen final | `apps/*/Dockerfile` | D13, curso cap. 2 |
 | Runtime **distroless** sin shell, sin gestor de paquetes, sin `curl` | `apps/api`, `apps/frontend` | D13, curso cap. 2 |
 | Binarios estáticos (`CGO_ENABLED=0`), `-trimpath`, sin info de VCS | Dockerfiles de Go | D13 |
-| Usuario no root numérico (`65532`, `70`) declarado en la imagen | `USER` en los 3 Dockerfiles | D2 |
+| Usuario no root numérico (`65532`, `10070`) declarado en la imagen | `USER` en los 3 Dockerfiles | D2 |
 | Binario propiedad de root y en modo `0555`: el proceso no puede modificarse | `COPY --chown=0:0 --chmod=0555` | D8 |
 | Imágenes base fijadas por **digest** | `make pin` / `scripts/pin.sh` | D13, curso cap. 2 |
 | Firma de distroless verificada con cosign antes de fijar el digest y en cada build de CI | `scripts/pin.sh`, `make verify-base`, `ci.yml` | D13, curso cap. 2 (cosign verify) |

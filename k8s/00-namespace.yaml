@@ -41,3 +41,4 @@ spec:
       default: { cpu: 250m, memory: 128Mi }
       defaultRequest: { cpu: 50m, memory: 64Mi }
       max: { cpu: "1", memory: 1Gi }
+      min: { cpu: 10m, memory: 8Mi }

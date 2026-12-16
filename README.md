@@ -8,7 +8,7 @@ Una app de notas en tres capas (Front End, API, Base de datos), empaquetada en i
 |---|---|---|---|---|
 | Front End | `eko-frontend` | `gcr.io/distroless/static-debian13:nonroot` | 65532 | No |
 | API | `eko-api` | `gcr.io/distroless/static-debian13:nonroot` | 65532 | No |
-| Database | `eko-db` | `postgres:17-alpine` endurecida | 70 | Sí (la necesita el entrypoint de Postgres) |
+| Database | `eko-db` | `postgres:17-alpine` endurecida | 10070 | Sí (la necesita el entrypoint de Postgres) |
 
 ```
  navegador ──► 127.0.0.1:8080 ──► frontend ──(red interna)──► api ──(red interna)──► db
@@ -93,7 +93,7 @@ REGISTRY=docker.io/<usuario> TAG=1.0.0 docker compose up -d --no-build --wait
 Qué tiene el compose:
 
 - `read_only: true`, `cap_drop: [ALL]` y `no-new-privileges` en los tres servicios.
-- Usuarios no root fijos (`65532` y `70`).
+- Usuarios no root fijos (`65532` y `10070`).
 - Tres redes: `edge` (solo el front), `backend` y `data`, las dos últimas `internal: true` (sin salida a internet).
 - Secretos como archivos montados en `/run/secrets`, nunca como variables de entorno.
 - Límites de memoria, CPU y PIDs.

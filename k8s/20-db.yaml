@@ -33,9 +33,9 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
-        runAsUser: 70
-        runAsGroup: 70
-        fsGroup: 70
+        runAsUser: 10070       # > 10000: never collides with a host user (eko-db remaps postgres to it)
+        runAsGroup: 10070
+        fsGroup: 10070
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: { type: RuntimeDefault }
       containers:

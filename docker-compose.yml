@@ -88,7 +88,7 @@ services:
     build:
       context: ./apps/db
       args: { VERSION: "${TAG:-1.0.0}" }
-    user: "70:70"
+    user: "10070:10070"
     environment:
       POSTGRES_DB: eko
       POSTGRES_USER: eko_owner
@@ -102,8 +102,8 @@ services:
     volumes:
       - db_data:/var/lib/postgresql/data
     tmpfs:                              # the only writable paths besides the data volume
-      - /var/run/postgresql:uid=70,gid=70,mode=0775,size=8m
-      - /tmp:uid=70,gid=70,mode=1777,size=64m
+      - /var/run/postgresql:uid=10070,gid=10070,mode=0775,size=8m
+      - /tmp:uid=10070,gid=10070,mode=1777,size=64m
     shm_size: 128m
     stop_grace_period: 30s
     mem_limit: 512m
