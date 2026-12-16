@@ -31,5 +31,35 @@
         "controlID": "C-0015"
       }
     ]
+  },
+  {
+    "name": "cluster-builtin-admin-bindings",
+    "policyType": "postureExceptionPolicy",
+    "actions": [
+      "alertOnly"
+    ],
+    "reason": "C-0185 (CIS-5.1.1) and C-0187 (CIS-5.1.3), live scan only: system:masters and kubeadm:cluster-admins are the bootstrap admin identities that kubeadm/kind bind to cluster-admin (its rules use '*'). The admin kubeconfig authenticates through them, so removing the binding locks everyone out of the cluster; managed clusters (EKS/GKE/AKS) keep the same bindings under the provider's control. Scoped to these two controls and these two subjects: any binding of this project to cluster-admin or any Role with wildcards still fails the gate.",
+    "resources": [
+      {
+        "designatorType": "Attributes",
+        "attributes": {
+          "name": "system:masters"
+        }
+      },
+      {
+        "designatorType": "Attributes",
+        "attributes": {
+          "name": "kubeadm:cluster-admins"
+        }
+      }
+    ],
+    "posturePolicies": [
+      {
+        "controlID": "C-0185"
+      },
+      {
+        "controlID": "C-0187"
+      }
+    ]
   }
 ]

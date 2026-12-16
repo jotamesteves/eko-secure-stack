@@ -193,7 +193,7 @@ kubescape-live: ## Kubescape against the running kind cluster (namespace eko) + 
 	  --exceptions .kubescape/exceptions.json --format html --output $(REPORTS)/kubescape-kind.html || true
 	# Gate: HIGH/CRITICAL fail unless covered by a scoped exception. kubescape 4.x
 	# --severity-threshold also counts excepted resources, so the JSON is checked instead.
-	kubescape scan framework nsa,mitre --kube-context $(KUBE_CONTEXT) --include-namespaces eko \
+	kubescape scan framework $(KUBESCAPE_FRAMEWORKS) --kube-context $(KUBE_CONTEXT) --include-namespaces eko \
 	  --exceptions .kubescape/exceptions.json --format json --output $(REPORTS)/kubescape-live.json
 	python3 -I scripts/kubescape-gate.py $(REPORTS)/kubescape-live.json
 

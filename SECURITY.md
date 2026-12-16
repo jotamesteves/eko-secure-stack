@@ -124,6 +124,18 @@ Cada control indica dónde está implementado y qué referencia cubre. Referenci
 | En kind (kindnet), un pod recién creado puede abrir conexiones durante ~1-2 s antes de que se le apliquen las NetworkPolicies (medido: el primer paquete pasa, a los 2 s queda bloqueado) | Cluster local; las apps no abren conexiones salientes al arrancar y la DB no tiene a dónde ir | CNI que aplica la política antes de que el pod arranque (Calico o Cilium) |
 | Sin detección en runtime | Fuera del alcance de la consigna | Falco (curso cap. 4, punto 8) |
 
+### Criterio de aceptación y excepciones
+
+Imágenes, manifiestos y cluster no tienen ningún hallazgo CRITICAL ni HIGH sin corregir. Los gates de CI y de `make kubescape-live` fallan ante cualquiera. Los únicos HIGH que quedan vienen del cluster y no de este proyecto. Se aceptan con una excepción acotada a esos sujetos y controles, en `.kubescape/exceptions.json`. El riesgo MEDIUM y LOW se acepta cuando está justificado.
+
+| Hallazgo | Severidad | Decisión | Justificación |
+|---|---|---|---|
+| Kubescape C-0015 (List Kubernetes secrets) en `system:masters`, `kubeadm:cluster-admins` y `system:kube-controller-manager` | HIGH | Excepción (`alertOnly`), solo en el scan del cluster vivo | Son identidades que kubeadm/kind crea para su propio control plane. Quitarles el acceso rompe el cluster. Cualquier Role o ServiceAccount de este proyecto que lea Secrets sigue fallando el gate |
+| Kubescape C-0185 (CIS-5.1.1, uso de cluster-admin) y C-0187 (CIS-5.1.3, wildcards en roles) en `system:masters` y `kubeadm:cluster-admins` | HIGH | Excepción (`alertOnly`), solo en el scan del cluster vivo | Son los bindings de administrador con los que arranca el cluster, y el kubeconfig de admin se autentica con ellos. En EKS/GKE/AKS existen igual y los administra el proveedor. Cualquier binding nuestro a cluster-admin o con wildcards sigue fallando el gate |
+| Kubescape: controles del kubelet y del control plane (CIS 1.x, 2.x, 4.x) marcados "Action Required" | CRITICAL/HIGH, 0 recursos fallidos | No aplica | No son hallazgos: requieren el host scanner (node-agent), y kind administra esos componentes. En producción los cubriría el proveedor del cluster gestionado o un scan de nodo |
+| Trivy KSV-0039/KSV-0040 (LimitRange / ResourceQuota), 42 alertas | LOW | Falso positivo, descartado en GitHub con justificación | Los dos namespaces tienen LimitRange y ResourceQuota completos. Trivy 0.66 no respeta el selector de kind de la regla y la evalúa en cada manifiesto. Se verificó con un archivo que contenía solo un LimitRange completo y la alerta saltó igual |
+| KSV-0020/KSV-0021 (UID/GID ≤ 10000 en la DB) | LOW | **Corregido** | El usuario de Postgres pasó de 70 a 10070 en `eko-db`, k8s y Compose |
+
 ## Reportar una vulnerabilidad
 
 Abrí un issue privado (Security → Report a vulnerability) en este repositorio.
