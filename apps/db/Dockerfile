@@ -5,7 +5,7 @@
 #   - gosu/su-exec: only needed to drop from root, and we never start as root.
 #     They are also the usual source of Go stdlib CVEs in this image.
 #   - every pending Alpine security update is applied at build time.
-FROM postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+FROM postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
 #   - the postgres user moves from UID/GID 70 to 10070, above the host range, so a
 #     container escape never lands on an existing host account (KSV-0020/0021).
 RUN apk upgrade --no-cache \
